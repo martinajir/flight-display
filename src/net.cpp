@@ -8,16 +8,15 @@
 #include "config.h"
 #include "fd_scheduler.h"
 
-// Root CA bundle embedded by board_build.embed_files (see tools/gen_crt_bundle.py).
-extern const uint8_t rootca_crt_bundle_start[] asm("_binary_data_cert_x509_crt_bundle_bin_start");
-
 namespace net {
 
 namespace {
 constexpr char kUserAgent[] = "flight-display/" FIRMWARE_VERSION " (+https://github.com/martinajir/flight-display)";
-uint32_t lastConnectedMs = 0;
+// A failed association (status 4, WL_CONNECT_FAILED, sometimes seen on the first attempt after
+// boot) is not retried by auto-reconnect, so retry soon, then back off to 5 min.
+constexpr uint32_t kFirstRetryMs = 10000;
 uint32_t lastBeginMs = 0;
-uint32_t retryDelayMs = 30000;
+uint32_t retryDelayMs = kFirstRetryMs;
 bool wasConnected = false;
 }  // namespace
 
@@ -37,8 +36,7 @@ void maintain() {
       Serial.printf("[wifi] connected, IP %s, RSSI %d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
       wasConnected = true;
     }
-    lastConnectedMs = now;
-    retryDelayMs = 30000;
+    retryDelayMs = kFirstRetryMs;
     return;
   }
   if (wasConnected) {
@@ -71,13 +69,10 @@ void localHHMM(char out[6]) {
 }
 
 HttpResult httpsGet(const char* url, const char* apiKey) {
+  // Encrypted, but the server certificate is NOT verified (user's choice): anyone able to
+  // intercept the connection could impersonate the API. See README "HTTPS".
   static WiFiClientSecure client;
-  static bool bundleSet = false;
-  if (!bundleSet) {
-    client.setCACertBundle(rootca_crt_bundle_start);
-    bundleSet = true;
-  }
-  client.setTimeout(15);  // seconds
+  client.setInsecure();
 
   HttpResult res;
   HTTPClient http;
@@ -97,7 +92,18 @@ HttpResult httpsGet(const char* url, const char* apiKey) {
 
   res.status = http.GET();
   if (res.status <= 0) {
-    strlcpy(res.error, HTTPClient::errorToString(res.status).c_str(), sizeof(res.error));
+    // HTTPClient reports every DNS/TCP/TLS setup failure as "connection refused";
+    // the TLS layer's error code distinguishes a handshake failure from a connect failure.
+    char tlsMsg[8];
+    const int tlsErr = client.lastError(tlsMsg, sizeof(tlsMsg));
+    if (res.status == HTTPC_ERROR_CONNECTION_REFUSED && tlsErr < -1) {
+      snprintf(res.error, sizeof(res.error), "TLS error -0x%04X", -tlsErr);
+    } else if (res.status == HTTPC_ERROR_CONNECTION_REFUSED) {
+      strlcpy(res.error, "connect failed", sizeof(res.error));  // DNS or TCP
+    } else {
+      strlcpy(res.error, HTTPClient::errorToString(res.status).c_str(), sizeof(res.error));
+    }
+    if (tlsErr) Serial.printf("[tls] %s: mbedtls error -0x%04X\n", url, -tlsErr);
     http.end();
     return res;
   }

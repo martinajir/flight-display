@@ -92,9 +92,6 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     if (!st.wifiConnected) {
       m.headline = "Connecting to Wi-Fi";
       m.detail = st.lastError[0] ? st.lastError : "Check SSID/password in include/secrets.h";
-    } else if (!st.timeValid) {
-      m.headline = "Syncing clock (NTP)";
-      m.detail = "Needed for secure HTTPS";
     } else if (st.lastError[0]) {
       m.headline = "No flight data yet";
       m.detail = st.lastError;

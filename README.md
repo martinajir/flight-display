@@ -42,11 +42,15 @@ The APIs take a whole number of nautical miles, so the firmware queries
   If no fresh data arrives for 2 minutes, the last good snapshot stays on screen with a
   black **STALE** banner showing when it was fetched and why it's stale (for example
   `adsb.fi: HTTP 503` or `Wi-Fi down`).
-- Wi-Fi reconnects automatically, with backoff. The clock syncs over NTP, which TLS
-  certificate validation needs.
-- HTTPS certificates are validated against the Mozilla root CA bundle. At build time,
-  `tools/gen_crt_bundle.py` generates it from Python `certifi`, which PlatformIO already
-  installs, and embeds it in the firmware.
+- Wi-Fi reconnects automatically, with backoff. The first retry after a failed connect
+  comes after 10 s. The clock syncs over NTP, and is used only for the `Updated HH:MM`
+  footer and the STALE banner.
+- HTTPS traffic is encrypted, but **server certificates are not verified**
+  (`WiFiClientSecure::setInsecure()`). This is a deliberate trade-off for simplicity:
+  anyone who can intercept the board's traffic, such as a hostile network or router,
+  could impersonate the APIs and show fake flights. If you set `ADSBLOL_API_KEY`, the key
+  is sent to adsb.lol without checking the server's identity, so it could be captured
+  that way.
 
 Out of scope for v1: rotary/button interaction, battery/deep sleep, aircraft silhouettes, OTA.
 
@@ -68,7 +72,8 @@ Out of scope for v1: rotary/button interaction, battery/deep sleep, aircraft sil
    Set `WIFI_SSID`, `WIFI_PASSWORD` (2.4 GHz network), `HOME_LAT`, `HOME_LON`.
    Optional overrides: `TZ_INFO` (POSIX time zone, e.g. `"GMT0BST,M3.5.0/1,M10.5.0"`),
    `RADIUS_KM`, `POLL_INTERVAL_S`, `DISPLAY_ROTATION`, `ADSBLOL_API_KEY` +
-   `ADSBLOL_DAILY_BUDGET`. Defaults are in `include/config.h`.
+   `ADSBLOL_DAILY_BUDGET`. Defaults are in `include/config.h`. The adsb.lol key is sent
+   without server identity verification; see "What it does".
 
 ## Build, flash, monitor
 
@@ -88,7 +93,7 @@ again. Press **RESET** after flashing.
    confirms the OPI PSRAM setting), then
    `[boot] radius 15.0 km (query 9 NM), poll 30 s, adsb.lol fallback every >= 216 s`.
 2. The panel does a full refresh and shows **Connecting to Wi-Fi**, then
-   **Syncing clock (NTP)**, then **Looking for aircraft**.
+   **Looking for aircraft**.
 3. `[wifi] connected, IP ...`, then every 30 s a line like
    `[fetch] adsb.fi: 23 raw, 4 in 15.0 km (ground 2, no-pos 1, stale 0, outside 16)`
    followed by the nearest aircraft, and `[route] BAW123: British Airways LHR -> NCE`
@@ -103,9 +108,12 @@ again. Press **RESET** after flashing.
 **Troubleshooting**
 - If the image is upside down, set `#define DISPLAY_ROTATION 2` in `include/secrets.h`.
 - Panel stays blank but the serial log runs: the display isn't responding. Check the board revision against `include/pins.h` (GPIO7 must power the panel).
-- `[fetch] adsb.fi failed (adsb.fi: connection refused)` or similar on every poll: check
-  internet access. A captive portal or a TLS-intercepting proxy will make certificate
-  validation fail.
+- `[fetch] adsb.fi failed (adsb.fi: connect failed)` on every poll: DNS or TCP can't
+  reach the server, so check internet access.
+- `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): the TLS
+  handshake failed. This is often a captive portal or a network that blocks the site.
+- `[E][WiFiClient.cpp:...] setSocketOption(): fail on 0, errno: 9` is a harmless log line
+  from the ESP32 Arduino core's HTTPS client. Requests still work.
 
 ## Tests
 
@@ -125,9 +133,8 @@ platformio.ini             crowpanel (ESP32-S3) + native test environments
 include/config.h           defaults; include/secrets.h (gitignored) overrides
 include/pins.h             CrowPanel pin map
 src/main.cpp               setup/loop: polling, fallback, route lookup, redraw decisions
-src/net.*                  Wi-Fi, NTP, HTTPS GET with CA-bundle validation
+src/net.*                  Wi-Fi, NTP, HTTPS GET (encrypted, certificates not verified)
 src/display.*              GxEPD2 + U8g2 rendering
 lib/flight_core/           portable logic (unit tested)
 test/test_core/            native unit tests
-tools/gen_crt_bundle.py    builds the root CA bundle from certifi
 ```
