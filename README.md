@@ -1,2 +1,133 @@
 # flight-display
-Flight tracker on e-ink display
+
+Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-paper**
+(792×272, black/white). The closest aircraft gets a detailed panel (callsign, airline and
+route if known, type/registration, altitude, speed, distance and direction). Up to five
+more are listed beside it, nearest first.
+
+## Hardware
+
+| | |
+|---|---|
+| Board | Elecrow CrowPanel ESP32 5.79" E-paper HMI (DIS08792E), ESP32-S3-WROOM-1-N8R8 |
+| Memory | 8 MB flash, 8 MB octal (OPI) PSRAM |
+| Panel | 792×272 B/W, two cascaded SSD1683 controllers, driven by GxEPD2 `GxEPD2_579_GDEY0579T93` |
+| USB | USB-C → **CH340** USB-UART bridge → UART0 (not native USB CDC) |
+
+Pins (from Elecrow schematics V1.0–V1.3 and vendor examples; see `include/pins.h`):
+EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK 12, MOSI 11.
+
+## Data sources and credits
+
+| Source | Used for | Limits respected by the firmware |
+|---|---|---|
+| [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
+| [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
+| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the closest aircraft only | Hits are cached for 12 h and "unknown callsign" misses for 6 h. Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
+
+The screen footer always credits the source of the data currently shown
+(`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` when a route is shown).
+
+The APIs take a whole number of nautical miles, so the firmware queries
+`ceil(15 km / 1.852)` = 9 NM and then applies the exact 15 km radius on the device.
+
+## What it does
+
+- Polls every 30 s. Drops aircraft that are on the ground, have no or an invalid position,
+  or whose position is more than 60 s old. Keeps the ones within the exact radius and sorts
+  them by great-circle distance.
+- Redraws only when the content changes, plus at least every 5 minutes. Uses GxEPD2 partial
+  refresh, with a full refresh on the first draw and every 20 updates to clear ghosting.
+- **Clear skies** (a valid response with no aircraft) is shown differently from a failure.
+  If no fresh data arrives for 2 minutes, the last good snapshot stays on screen with a
+  black **STALE** banner showing when it was fetched and why it's stale (for example
+  `adsb.fi: HTTP 503` or `Wi-Fi down`).
+- Wi-Fi reconnects automatically, with backoff. The clock syncs over NTP, which TLS
+  certificate validation needs.
+- HTTPS certificates are validated against the Mozilla root CA bundle. At build time,
+  `tools/gen_crt_bundle.py` generates it from Python `certifi`, which PlatformIO already
+  installs, and embeds it in the firmware.
+
+Out of scope for v1: rotary/button interaction, battery/deep sleep, aircraft silhouettes, OTA.
+
+## Setup (Windows)
+
+1. Install [VS Code](https://code.visualstudio.com/) with the **PlatformIO IDE** extension,
+   or PlatformIO Core (`pip install platformio`). The commands below assume `pio` is on PATH.
+   If you only have the VS Code extension, run them from a **PlatformIO Core CLI** terminal,
+   or use `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`.
+2. Install the **CH340 driver** if the board does not appear as a COM port
+   (Windows 10/11 usually installs it automatically).
+3. Create your private settings file (gitignored) and edit it:
+
+   ```powershell
+   copy include\secrets.example.h include\secrets.h
+   notepad include\secrets.h
+   ```
+
+   Set `WIFI_SSID`, `WIFI_PASSWORD` (2.4 GHz network), `HOME_LAT`, `HOME_LON`.
+   Optional overrides: `TZ_INFO` (POSIX time zone, e.g. `"GMT0BST,M3.5.0/1,M10.5.0"`),
+   `RADIUS_KM`, `POLL_INTERVAL_S`, `DISPLAY_ROTATION`, `ADSBLOL_API_KEY` +
+   `ADSBLOL_DAILY_BUDGET`. Defaults are in `include/config.h`.
+
+## Build, flash, monitor
+
+```powershell
+pio run -e crowpanel                          # build
+pio device list                               # find the board's COM port (e.g. COM5, "USB-SERIAL CH340")
+pio run -e crowpanel -t upload --upload-port COM5
+pio device monitor -e crowpanel --port COM5   # 115200 baud; Ctrl+C to exit
+```
+
+If the upload can't connect: hold **BOOT**, tap **RESET**, release **BOOT**, then upload
+again. Press **RESET** after flashing.
+
+## What you should see
+
+1. Serial log: `[boot] flight-display 0.1.0, PSRAM 8388608 bytes` (a PSRAM size around 8 MB
+   confirms the OPI PSRAM setting), then
+   `[boot] radius 15.0 km (query 9 NM), poll 30 s, adsb.lol fallback every >= 216 s`.
+2. The panel does a full refresh and shows **Connecting to Wi-Fi**, then
+   **Syncing clock (NTP)**, then **Looking for aircraft**.
+3. `[wifi] connected, IP ...`, then every 30 s a line like
+   `[fetch] adsb.fi: 23 raw, 4 in 15.0 km (ground 2, no-pos 1, stale 0, outside 16)`
+   followed by the nearest aircraft, and `[route] BAW123: British Airways LHR -> NCE`
+   (or `unknown`).
+4. The panel shows the closest aircraft on the left and the others on the right. The
+   footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
+   nearby it shows **Clear skies**.
+5. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
+   appears over the last data. If adsb.fi fails while the network is up, the log shows
+   `adsb.lol` fetches, at most once per 216 s by default.
+
+**Troubleshooting**
+- If the image is upside down, set `#define DISPLAY_ROTATION 2` in `include/secrets.h`.
+- Panel stays blank but the serial log runs: the display isn't responding. Check the board revision against `include/pins.h` (GPIO7 must power the panel).
+- `[fetch] adsb.fi failed (adsb.fi: connection refused)` or similar on every poll: check
+  internet access. A captive portal or a TLS-intercepting proxy will make certificate
+  validation fail.
+
+## Tests
+
+Hardware-independent logic (parsing, geography, filtering, route cache, rate limiting,
+screen model) lives in `lib/flight_core` and has host unit tests:
+
+```powershell
+pio test -e native
+```
+
+This needs a host C++17 compiler (`gcc`/`g++` on PATH, e.g. from MSYS2 or WinLibs).
+
+## Layout
+
+```
+platformio.ini             crowpanel (ESP32-S3) + native test environments
+include/config.h           defaults; include/secrets.h (gitignored) overrides
+include/pins.h             CrowPanel pin map
+src/main.cpp               setup/loop: polling, fallback, route lookup, redraw decisions
+src/net.*                  Wi-Fi, NTP, HTTPS GET with CA-bundle validation
+src/display.*              GxEPD2 + U8g2 rendering
+lib/flight_core/           portable logic (unit tested)
+test/test_core/            native unit tests
+tools/gen_crt_bundle.py    builds the root CA bundle from certifi
+```

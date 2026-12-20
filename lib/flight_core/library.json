@@ -1,0 +1,10 @@
+{
+  "name": "flight_core",
+  "version": "0.1.0",
+  "description": "Hardware-independent flight-display logic: ADS-B parsing, geography, filtering, route cache, API scheduling and screen model.",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": {
+    "bblanchon/ArduinoJson": "^7.2.0"
+  }
+}
