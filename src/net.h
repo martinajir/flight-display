@@ -9,7 +9,7 @@ void begin();
 // Call every loop: re-issues WiFi.begin() with backoff if the link stays down.
 void maintain();
 bool wifiConnected();
-// True once SNTP has set a plausible wall-clock time (required for TLS validation).
+// True once SNTP has set a plausible wall-clock time (used for the "Updated HH:MM" footer).
 bool timeValid();
 int64_t epochNow();  // Unix seconds, 0 if unknown
 // Local "HH:MM", or "" if time is not valid yet.
@@ -22,7 +22,7 @@ struct HttpResult {
   String body;
 };
 
-// HTTPS GET (HTTP/1.1) with full certificate validation against the Mozilla root CA bundle.
+// HTTPS GET (HTTP/1.1). Encrypted, but the server certificate is not verified.
 HttpResult httpsGet(const char* url, const char* apiKey);
 
 }  // namespace net

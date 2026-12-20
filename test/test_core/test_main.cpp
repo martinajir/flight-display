@@ -336,7 +336,6 @@ void test_planner_obeys_retry_after_and_backoff_cap() {
 AppStatus statusWithSnapshot(const char* json) {
   AppStatus st;
   st.wifiConnected = true;
-  st.timeValid = true;
   st.hasSnapshot = true;
   parseAdsbResponse(json, homeOptions(), st.snapshot);
   st.snapshotSource = DataSource::AdsbFi;
@@ -350,8 +349,7 @@ void test_screen_waiting_states() {
   AppStatus st;
   TEST_ASSERT_EQUAL_STRING("Connecting to Wi-Fi", buildScreenModel(st).headline.c_str());
   st.wifiConnected = true;
-  TEST_ASSERT_EQUAL_STRING("Syncing clock (NTP)", buildScreenModel(st).headline.c_str());
-  st.timeValid = true;
+
   TEST_ASSERT_EQUAL_STRING("Looking for aircraft", buildScreenModel(st).headline.c_str());
   std::strcpy(st.lastError, "adsb.fi HTTP 503");
   ScreenModel m = buildScreenModel(st);

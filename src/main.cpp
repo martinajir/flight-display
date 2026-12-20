@@ -35,11 +35,12 @@ uint64_t lastDrawMs = 0;
 uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
 void fetchAircraft(fd::DataSource src) {
-  const char* url = src == fd::DataSource::AdsbFi ? adsbFiUrl : adsbLolUrl;
   fd::NearbyList list;
   fd::ParseStats stats;
   planner.onAttempt(src, nowMs());
-  const net::HttpResult res = net::httpsGet(url, src == fd::DataSource::AdsbLol ? ADSBLOL_API_KEY : nullptr);
+  const bool isFi = src == fd::DataSource::AdsbFi;
+  const net::HttpResult res =
+      net::httpsGet(isFi ? adsbFiUrl : adsbLolUrl, isFi ? nullptr : ADSBLOL_API_KEY);
   if (res.status == 200) stats = fd::parseAdsbResponse(res.body, filterOpts, list);
 
   fd::FetchOutcome outcome = fd::classifyHttpStatus(res.status);
@@ -122,7 +123,6 @@ void updateHeroRoute() {
 void maybeRedraw() {
   const uint64_t now = nowMs();
   status.wifiConnected = net::wifiConnected();
-  status.timeValid = net::timeValid();
   status.nowMs = now;
   const fd::ScreenModel model = fd::buildScreenModel(status);
   std::string key = model.contentKey();
@@ -160,7 +160,7 @@ void setup() {
 
 void loop() {
   net::maintain();
-  if (net::wifiConnected() && net::timeValid()) {
+  if (net::wifiConnected()) {
     const fd::DataSource src = planner.next(nowMs());
     if (src != fd::DataSource::None) {
       fetchAircraft(src);

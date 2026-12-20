@@ -12,7 +12,6 @@ namespace fd {
 // Everything the screen depends on, gathered by the app each loop.
 struct AppStatus {
   bool wifiConnected = false;
-  bool timeValid = false;
   bool hasSnapshot = false;      // at least one successful fetch since boot
   NearbyList snapshot;           // last good snapshot (kept when later fetches fail)
   DataSource snapshotSource = DataSource::None;
