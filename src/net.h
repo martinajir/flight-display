@@ -1,0 +1,28 @@
+#pragma once
+
+#include <Arduino.h>
+
+namespace net {
+
+// Starts Wi-Fi (station mode, auto-reconnect) and SNTP with the configured time zone.
+void begin();
+// Call every loop: re-issues WiFi.begin() with backoff if the link stays down.
+void maintain();
+bool wifiConnected();
+// True once SNTP has set a plausible wall-clock time (required for TLS validation).
+bool timeValid();
+int64_t epochNow();  // Unix seconds, 0 if unknown
+// Local "HH:MM", or "" if time is not valid yet.
+void localHHMM(char out[6]);
+
+struct HttpResult {
+  int status = 0;            // HTTP status, or <= 0 for a transport error
+  uint32_t retryAfterMs = 0; // from Retry-After, 0 if absent/unparsable
+  char error[32] = "";       // short description of a transport failure
+  String body;
+};
+
+// HTTPS GET (HTTP/1.1) with full certificate validation against the Mozilla root CA bundle.
+HttpResult httpsGet(const char* url, const char* apiKey);
+
+}  // namespace net

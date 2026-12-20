@@ -1,0 +1,197 @@
+#include "fd_screen_model.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+#include "fd_geo.h"
+
+namespace fd {
+
+namespace {
+
+const char kUnknown[] = "--";
+
+std::string creditFor(DataSource s) {
+  switch (s) {
+    case DataSource::AdsbFi:
+      return "Data: adsb.fi";
+    case DataSource::AdsbLol:
+      return "Data: adsb.lol (ODbL)";
+    default:
+      return "";
+  }
+}
+
+std::string radiusText(double km) {
+  char buf[24];
+  std::snprintf(buf, sizeof(buf), "%g km", std::round(km * 10.0) / 10.0);
+  return buf;
+}
+
+}  // namespace
+
+std::string formatThousands(long value) {
+  char digits[24];
+  std::snprintf(digits, sizeof(digits), "%ld", std::labs(value));
+  std::string out;
+  const int len = static_cast<int>(std::string(digits).size());
+  for (int i = 0; i < len; ++i) {
+    if (i > 0 && (len - i) % 3 == 0) out += ',';
+    out += digits[i];
+  }
+  return value < 0 ? "-" + out : out;
+}
+
+std::string formatAltitude(const Aircraft& ac) {
+  if (!ac.hasAltitude) return kUnknown;
+  return formatThousands(ac.altitudeFt) + " ft";
+}
+
+std::string formatDistanceKm(double km) {
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "%.1f km", km);
+  return buf;
+}
+
+const char* displayIdent(const Aircraft& ac) {
+  if (ac.callsign[0]) return ac.callsign;
+  if (ac.registration[0]) return ac.registration;
+  if (ac.hex[0]) return ac.hex;
+  return "?";
+}
+
+std::string ScreenModel::contentKey() const {
+  std::string k;
+  auto add = [&k](const std::string& s) {
+    k += s;
+    k += '\x1f';
+  };
+  k += static_cast<char>('0' + static_cast<int>(kind));
+  k += stale ? 'S' : 'F';
+  for (const std::string* s : {&headline, &detail, &heroIdent, &heroAirline, &originCode, &originCity, &destCode,
+                               &destCity, &heroAircraft, &heroAlt, &heroSpeed, &heroDist, &heroDir, &listHeader,
+                               &banner, &credit}) {
+    add(*s);
+  }
+  for (int i = 0; i < rowCount; ++i) {
+    add(rows[i].ident);
+    add(rows[i].type);
+    add(rows[i].alt);
+    add(rows[i].dist);
+  }
+  return k;
+}
+
+ScreenModel buildScreenModel(const AppStatus& st) {
+  ScreenModel m;
+  const std::string radius = radiusText(st.radiusKm);
+
+  if (!st.hasSnapshot) {
+    m.kind = ScreenModel::Kind::Waiting;
+    if (!st.wifiConnected) {
+      m.headline = "Connecting to Wi-Fi";
+      m.detail = st.lastError[0] ? st.lastError : "Check SSID/password in include/secrets.h";
+    } else if (!st.timeValid) {
+      m.headline = "Syncing clock (NTP)";
+      m.detail = "Needed for secure HTTPS";
+    } else if (st.lastError[0]) {
+      m.headline = "No flight data yet";
+      m.detail = st.lastError;
+    } else {
+      m.headline = "Looking for aircraft";
+      m.detail = "within " + radius;
+    }
+    return m;
+  }
+
+  m.stale = st.nowMs > st.snapshotMs && st.nowMs - st.snapshotMs > st.staleAfterMs;
+  m.credit = creditFor(st.snapshotSource);
+  if (st.snapshotTime[0]) m.updated = std::string("Updated ") + st.snapshotTime;
+  if (m.stale) {
+    m.banner = "STALE";
+    if (st.snapshotTime[0]) {
+      m.banner += std::string(" - last data ") + st.snapshotTime;
+    } else {
+      char buf[32];
+      std::snprintf(buf, sizeof(buf), " - last data %lu min ago",
+                    static_cast<unsigned long>((st.nowMs - st.snapshotMs) / 60000ULL));
+      m.banner += buf;
+    }
+    if (!st.wifiConnected) {
+      m.banner += " - Wi-Fi down";
+    } else if (st.lastError[0]) {
+      m.banner += std::string(" - ") + st.lastError;
+    }
+  }
+
+  const NearbyList& list = st.snapshot;
+  if (list.count == 0) {
+    m.kind = ScreenModel::Kind::Empty;
+    if (m.stale) {
+      m.headline = "No current data";
+      m.detail = st.snapshotTime[0] ? std::string("Last check at ") + st.snapshotTime + " found no aircraft"
+                                    : std::string("Last check found no aircraft");
+    } else {
+      m.headline = "Clear skies";
+      m.detail = "No aircraft within " + radius;
+      if (st.lastSeenCallsign[0]) {
+        m.detail += std::string(" - last: ") + st.lastSeenCallsign;
+        if (st.lastSeenTime[0]) m.detail += std::string(" at ") + st.lastSeenTime;
+      }
+    }
+    return m;
+  }
+
+  m.kind = ScreenModel::Kind::Flights;
+  const Aircraft& hero = list.items[0];
+  m.heroIdent = displayIdent(hero);
+  if (st.heroRoute) {
+    m.heroAirline = st.heroRoute->airline;
+    m.originCode = st.heroRoute->originIata;
+    m.originCity = st.heroRoute->originCity;
+    m.destCode = st.heroRoute->destIata;
+    m.destCity = st.heroRoute->destCity;
+    m.credit += " | Routes: adsbdb.com";
+  }
+  std::string aircraft = hero.typeCode;
+  if (hero.registration[0] && std::string(hero.registration) != m.heroIdent) {
+    if (!aircraft.empty()) aircraft += "  ";
+    aircraft += hero.registration;
+  }
+  m.heroAircraft = aircraft.empty() ? "Unknown aircraft" : aircraft;
+  m.heroAlt = formatAltitude(hero);
+  if (hero.hasGroundSpeed) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%d kt", static_cast<int>(std::lround(hero.groundSpeedKt)));
+    m.heroSpeed = buf;
+  } else {
+    m.heroSpeed = kUnknown;
+  }
+  m.heroDist = formatDistanceKm(hero.distanceKm);
+  {
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%s %d\xC2\xB0", compassPoint(hero.bearingDeg),
+                  static_cast<int>(std::lround(hero.bearingDeg)) % 360);
+    m.heroDir = buf;
+  }
+
+  char header[48];
+  if (list.totalInRadius <= 1) {
+    std::snprintf(header, sizeof(header), "No others within %s", radius.c_str());
+  } else {
+    std::snprintf(header, sizeof(header), "%d aircraft within %s", list.totalInRadius, radius.c_str());
+  }
+  m.listHeader = header;
+  for (int i = 1; i < list.count && m.rowCount < kMaxAircraft - 1; ++i) {
+    const Aircraft& ac = list.items[i];
+    ScreenRow& r = m.rows[m.rowCount++];
+    r.ident = displayIdent(ac);
+    r.type = ac.typeCode[0] ? ac.typeCode : kUnknown;
+    r.alt = formatAltitude(ac);
+    r.dist = formatDistanceKm(ac.distanceKm);
+  }
+  return m;
+}
+
+}  // namespace fd
