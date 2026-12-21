@@ -28,8 +28,10 @@ namespace {
 fd::FilterOptions filterOpts;
 fd::FetchPlanner planner(POLL_INTERVAL_S * 1000UL, ADSBLOL_DAILY_BUDGET);
 fd::RouteCache routeCache;
-// adsbdb: at most one lookup per 2 s, backoff from 2 min (or Retry-After) on failures.
+// Route lookups: at most one per 2 s per source, backoff from 2 min (or Retry-After).
+// hexdb can block an IP for 24 h (403), so its backoff may grow that long.
 fd::SourceGate routeGate(2000, 120000, 1800000);
+fd::SourceGate hexdbGate(2000, 120000, 24UL * 3600 * 1000);
 fd::AppStatus status;
 fd::TrailStore trails;  // built from each successful poll; no extra requests
 
@@ -98,18 +100,18 @@ bool applyInput() {
     Serial.printf("[ui] knob %s -> highlight %s (%d/%d)\n", steps < 0 ? "up" : "down", highlightLabel(),
                   status.highlighted + 1, status.snapshot.count);
   }
-  if (nearest) {
+  if (nearest) {  // stays in the current view
     status.highlighted = 0;
-    mapView = true;
-    Serial.printf("[ui] menu -> map view (nearest: %s)\n", highlightLabel());
-  } else if (clicks % 2 != 0) {
+    Serial.printf("[ui] menu -> nearest: %s (%s view)\n", highlightLabel(), mapView ? "map" : "overview");
+  }
+  if (clicks % 2 != 0) {
     mapView = !mapView;
     Serial.printf("[ui] knob click -> %s view (highlight: %s)\n", mapView ? "map" : "overview",
                   highlightLabel());
   }
-  if (back && mapView) {  // EXIT does nothing on the overview
-    mapView = false;
-    Serial.printf("[ui] exit -> overview view (highlight: %s)\n", highlightLabel());
+  if (back) {  // EXIT, the bottom button, toggles views like the knob click
+    mapView = !mapView;
+    Serial.printf("[ui] exit -> %s view (highlight: %s)\n", mapView ? "map" : "overview", highlightLabel());
   }
   return steps != 0 || clicks != 0 || nearest || back;
 }
@@ -165,9 +167,35 @@ void fetchAircraft(fd::DataSource src) {
   }
 }
 
-// Best-effort routes for the listed rows, hero first: at most one new adsbdb lookup per
-// call, sharing the cache (hits and misses) and the rate gate, so a full list fills in
-// over a few polls.
+// One route lookup for lookupRoute(), with its log line.
+fd::RouteParse fetchRoute(fd::RouteSource src, const char* cs, fd::RouteInfo& out, uint32_t& retryAfterMs) {
+  const bool hexdb = src == fd::RouteSource::Hexdb;
+  const char* name = hexdb ? "hexdb" : "adsbdb";
+  char url[64];
+  snprintf(url, sizeof(url), hexdb ? "https://hexdb.io/api/v2/routes/%s" : "https://api.adsbdb.com/v0/callsign/%s",
+           cs);
+  const net::HttpResult res = net::httpsGet(url, nullptr);
+  const fd::RouteParse parsed =
+      hexdb ? fd::parseHexdbRoute(res.status, res.body, out) : fd::parseAdsbdbRoute(res.status, res.body, out);
+  retryAfterMs = res.retryAfterMs;
+  if (hexdb && res.status == 403 && retryAfterMs == 0) retryAfterMs = 24UL * 3600 * 1000;  // IP blocked for 24 h
+  switch (parsed) {
+    case fd::RouteParse::Found:
+      Serial.printf("[route] %s: %s %s -> %s\n", cs, name, out.originIata, out.destIata);
+      break;
+    case fd::RouteParse::NotFound:
+      Serial.printf("[route] %s: %s unknown\n", cs, name);
+      break;
+    case fd::RouteParse::Error:
+      Serial.printf("[route] %s: %s lookup failed (status %d %s), backing off\n", cs, name, res.status, res.error);
+      break;
+  }
+  return parsed;
+}
+
+// Best-effort routes for the listed rows, hero first: at most one callsign per call (one
+// adsbdb request, plus one hexdb request only if adsbdb has no route), sharing the cache,
+// so a full list fills in over a few polls.
 void updateListedRoutes() {
   const fd::Aircraft* hero = fd::heroAircraft(status);
   if (!hero) return;
@@ -177,31 +205,7 @@ void updateListedRoutes() {
   for (int i = first; !cs && i < status.snapshot.count && i < first + fd::kMaxListed; ++i) {
     if (routeCache.shouldFetch(status.snapshot.items[i].callsign, now)) cs = status.snapshot.items[i].callsign;
   }
-  if (!cs || !routeGate.ready(now)) return;
-
-  char url[64];
-  snprintf(url, sizeof(url), "https://api.adsbdb.com/v0/callsign/%s", cs);
-  fd::RouteInfo info;
-  routeGate.onAttempt(now);
-  const net::HttpResult res = net::httpsGet(url, nullptr);
-  const fd::RouteParse parsed = fd::parseAdsbdbRoute(res.status, res.body, info);
-
-  switch (parsed) {
-    case fd::RouteParse::Found:
-      routeGate.onSuccess();
-      routeCache.recordFound(cs, info, now);
-      Serial.printf("[route] %s: %s %s -> %s\n", cs, info.airline, info.originIata, info.destIata);
-      break;
-    case fd::RouteParse::NotFound:
-      routeGate.onSuccess();
-      routeCache.recordNotFound(cs, now);
-      Serial.printf("[route] %s: unknown\n", cs);
-      break;
-    case fd::RouteParse::Error:
-      routeGate.onFailure(now, res.retryAfterMs);
-      Serial.printf("[route] %s: lookup failed (status %d %s), backing off\n", cs, res.status, res.error);
-      break;
-  }
+  if (cs) fd::lookupRoute(cs, now, routeCache, routeGate, hexdbGate, fetchRoute);
 }
 
 void maybeRedraw() {

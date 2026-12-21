@@ -245,7 +245,7 @@ ScreenModel buildScreenModel(const AppStatus& st) {
   m.listHeader = header;
   const int first = firstListed(st);
   m.highlightedRow = m.highlight - first;
-  bool anyRoute = false;
+  bool adsbdb = false, hexdb = false;  // sources of the routes shown, for the credit
   for (int i = first; i < list.count && m.rowCount < kMaxListed; ++i) {
     const Aircraft& ac = list.items[i];
     ScreenRow& r = m.rows[m.rowCount++];
@@ -253,13 +253,16 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     if (const RouteInfo* route = st.routes[i]) {
       r.origin = route->originIata;
       r.dest = route->destIata;
-      anyRoute = true;
+      (route->fromHexdb ? hexdb : adsbdb) = true;
     }
     r.type = ac.typeCode[0] ? ac.typeCode : kUnknown;
     r.alt = formatAltitude(ac);
     r.dist = formatDistanceKm(ac.distanceKm);
   }
-  if (anyRoute) m.credit += " | Routes: adsbdb.com";
+  if (adsbdb || hexdb) {
+    m.credit += std::string(" | Routes: ") + (adsbdb ? "adsbdb.com" : "") + (adsbdb && hexdb ? ", " : "") +
+                (hexdb ? "hexdb.io" : "");
+  }
   m.radiusKm = st.radiusKm;
   for (int i = 0; i < list.count; ++i) {
     MapBlip& b = m.blips[m.blipCount++];

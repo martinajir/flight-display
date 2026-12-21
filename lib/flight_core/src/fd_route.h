@@ -4,6 +4,8 @@
 
 #include <cstdint>
 
+#include "fd_scheduler.h"
+
 namespace fd {
 
 struct RouteInfo {
@@ -14,25 +16,37 @@ struct RouteInfo {
   char destCity[32] = "";
   bool hasDestPos = false;  // destination airport position, for the radar
   double destLat = 0, destLon = 0;
+  bool fromHexdb = false;   // source, for the footer credit (else adsbdb)
 };
 
 enum class RouteParse : uint8_t {
-  Found,     // HTTP 200 with a flightroute
-  NotFound,  // HTTP 404 "unknown callsign" (a definitive miss)
+  Found,     // HTTP 200 with a usable route
+  NotFound,  // a definitive "no route" (404, or no usable airports)
   Error,     // anything else: transient/unknown, retry later with backoff
 };
 
 // Interprets an api.adsbdb.com /v0/callsign/{callsign} response.
 RouteParse interpretAdsbdbRoute(int httpStatus, JsonVariantConst root, RouteInfo& out);
+// Interprets a hexdb.io /api/v2/routes/{callsign} response.
+RouteParse interpretHexdbRoute(int httpStatus, JsonVariantConst root, RouteInfo& out);
 
 template <typename TInput>
-RouteParse parseAdsbdbRoute(int httpStatus, TInput&& input, RouteInfo& out) {
+RouteParse parseRoute(RouteParse (*interpret)(int, JsonVariantConst, RouteInfo&), int httpStatus, TInput&& input,
+                      RouteInfo& out) {
   out = RouteInfo();
   if (httpStatus == 404) return RouteParse::NotFound;
   if (httpStatus != 200) return RouteParse::Error;
   JsonDocument doc;
   if (deserializeJson(doc, input, DeserializationOption::NestingLimit(6))) return RouteParse::Error;
-  return interpretAdsbdbRoute(httpStatus, doc.as<JsonVariantConst>(), out);
+  return interpret(httpStatus, doc.as<JsonVariantConst>(), out);
+}
+template <typename TInput>
+RouteParse parseAdsbdbRoute(int httpStatus, TInput&& input, RouteInfo& out) {
+  return parseRoute(interpretAdsbdbRoute, httpStatus, input, out);
+}
+template <typename TInput>
+RouteParse parseHexdbRoute(int httpStatus, TInput&& input, RouteInfo& out) {
+  return parseRoute(interpretHexdbRoute, httpStatus, input, out);
 }
 
 // Copies UTF-8 text without splitting a multi-byte sequence.
@@ -69,5 +83,16 @@ class RouteCache {
 
   Entry entries_[kCapacity];
 };
+
+enum class RouteSource : uint8_t { Adsbdb, Hexdb };
+// Sends one lookup and parses it; sets retryAfterMs when the server asks to slow down.
+using RouteFetcher = RouteParse (*)(RouteSource src, const char* callsign, RouteInfo& out, uint32_t& retryAfterMs);
+
+// Looks up one callsign: adsbdb first, then hexdb only if adsbdb has no route for it. Hits
+// and double misses are cached. A transient error backs off only that source and caches
+// nothing, so the callsign is tried again later; an adsbdb miss while hexdb is backing off
+// is cached as unknown. Returns false (nothing sent) while adsbdb is backing off.
+bool lookupRoute(const char* callsign, uint64_t nowMs, RouteCache& cache, SourceGate& adsbdb, SourceGate& hexdb,
+                 RouteFetcher fetch);
 
 }  // namespace fd
