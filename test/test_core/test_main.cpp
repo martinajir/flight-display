@@ -291,16 +291,30 @@ void test_hexdb_only_after_adsbdb_has_no_route() {
     TEST_ASSERT_NULL(c.find("TST1", 0));
     TEST_ASSERT_FALSE(c.shouldFetch("TST1", 0));
   }
-  {  // hexdb error: hexdb backs off, callsign retried later; meanwhile a miss is cached
+  {  // hexdb error: hexdb backs off; the callsign waits only until hexdb may be asked again
     RouteCache c;
     SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
     run(RouteParse::NotFound, RouteParse::Error, c, a, h);
-    TEST_ASSERT_TRUE(c.shouldFetch("TST1", 0));
-    TEST_ASSERT_TRUE(a.ready(2000));
-    TEST_ASSERT_FALSE(h.ready(59999));
-    run(RouteParse::NotFound, RouteParse::Found, c, a, h, 2000);
+    TEST_ASSERT_FALSE(c.shouldFetch("TST1", 119999));  // adsbdb not re-asked every poll
+    TEST_ASSERT_TRUE(c.shouldFetch("TST1", 120000));   // hexdb backoff over: tried again
+    TEST_ASSERT_FALSE(h.ready(119999));
+    run(RouteParse::NotFound, RouteParse::Found, c, a, h, 120000);
+    TEST_ASSERT_EQUAL_INT(1, fakeCalls[1]);
+    TEST_ASSERT_TRUE(c.find("TST1", 120000)->fromHexdb);
+  }
+  {  // adsbdb miss while hexdb is backing off: not a double miss, so not cached for 6 h
+    RouteCache c;
+    SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
+    h.onAttempt(0);
+    h.onFailure(0, 300000);  // hexdb asked us to wait 5 min
+    run(RouteParse::NotFound, RouteParse::Found, c, a, h, 10000);
+    TEST_ASSERT_EQUAL_INT(1, fakeCalls[0]);
     TEST_ASSERT_EQUAL_INT(0, fakeCalls[1]);
-    TEST_ASSERT_FALSE(c.shouldFetch("TST1", 2000));
+    TEST_ASSERT_FALSE(c.shouldFetch("TST1", 299999));
+    TEST_ASSERT_TRUE(c.shouldFetch("TST1", 300000));  // retried once hexdb is ready
+    run(RouteParse::NotFound, RouteParse::Found, c, a, h, 300000);
+    TEST_ASSERT_EQUAL_INT(1, fakeCalls[1]);
+    TEST_ASSERT_EQUAL_STRING("MLA", c.find("TST1", 300000)->originIata);
   }
 }
 

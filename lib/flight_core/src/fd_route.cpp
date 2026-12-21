@@ -99,20 +99,28 @@ bool lookupRoute(const char* callsign, uint64_t nowMs, RouteCache& cache, Source
     return true;
   }
   adsbdb.onSuccess();
-  if (r == RouteParse::NotFound && hexdb.ready(nowMs)) {
-    retryAfterMs = 0;
-    hexdb.onAttempt(nowMs);
-    r = fetch(RouteSource::Hexdb, callsign, info, retryAfterMs);
-    if (r == RouteParse::Error) {
-      hexdb.onFailure(nowMs, retryAfterMs);
-      return true;
+  if (r == RouteParse::NotFound) {
+    if (hexdb.ready(nowMs)) {
+      retryAfterMs = 0;
+      hexdb.onAttempt(nowMs);
+      r = fetch(RouteSource::Hexdb, callsign, info, retryAfterMs);
+      if (r == RouteParse::Error) {
+        hexdb.onFailure(nowMs, retryAfterMs);
+      } else {
+        hexdb.onSuccess();
+      }
+    } else {
+      r = RouteParse::Error;
     }
-    hexdb.onSuccess();
   }
   if (r == RouteParse::Found) {
     cache.recordFound(callsign, info, nowMs);
+  } else if (r == RouteParse::NotFound) {
+    cache.recordNotFound(callsign, nowMs);  // adsbdb and hexdb both have no route
   } else {
-    cache.recordNotFound(callsign, nowMs);
+    // adsbdb has no route but hexdb could not answer: not a double miss, so only hold off
+    // this callsign until hexdb may be asked again (adsbdb is not re-asked meanwhile).
+    cache.recordNotFound(callsign, nowMs, hexdb.nextAllowedMs() - nowMs);
   }
   return true;
 }
@@ -167,10 +175,10 @@ void RouteCache::recordFound(const char* callsign, const RouteInfo& route, uint6
   e.expiresMs = nowMs + kFoundTtlMs;
 }
 
-void RouteCache::recordNotFound(const char* callsign, uint64_t nowMs) {
+void RouteCache::recordNotFound(const char* callsign, uint64_t nowMs, uint64_t ttlMs) {
   Entry& e = slotFor(callsign, nowMs);
   e.found = false;
-  e.expiresMs = nowMs + kMissTtlMs;
+  e.expiresMs = nowMs + ttlMs;
 }
 
 }  // namespace fd

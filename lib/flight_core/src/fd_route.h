@@ -67,7 +67,7 @@ class RouteCache {
   const RouteInfo* find(const char* callsign, uint64_t nowMs);
 
   void recordFound(const char* callsign, const RouteInfo& route, uint64_t nowMs);
-  void recordNotFound(const char* callsign, uint64_t nowMs);
+  void recordNotFound(const char* callsign, uint64_t nowMs, uint64_t ttlMs = kMissTtlMs);
 
  private:
   struct Entry {
@@ -89,9 +89,10 @@ enum class RouteSource : uint8_t { Adsbdb, Hexdb };
 using RouteFetcher = RouteParse (*)(RouteSource src, const char* callsign, RouteInfo& out, uint32_t& retryAfterMs);
 
 // Looks up one callsign: adsbdb first, then hexdb only if adsbdb has no route for it. Hits
-// and double misses are cached. A transient error backs off only that source and caches
-// nothing, so the callsign is tried again later; an adsbdb miss while hexdb is backing off
-// is cached as unknown. Returns false (nothing sent) while adsbdb is backing off.
+// and confirmed double misses are cached (usual TTLs). An adsbdb error backs off adsbdb and
+// caches nothing. If adsbdb has no route but hexdb errors or is backing off, the callsign is
+// only held off until hexdb may be asked again. Returns false (nothing sent) while adsbdb is
+// backing off.
 bool lookupRoute(const char* callsign, uint64_t nowMs, RouteCache& cache, SourceGate& adsbdb, SourceGate& hexdb,
                  RouteFetcher fetch);
 
