@@ -63,15 +63,17 @@ Get an [AirLabs API key](https://airlabs.co/account) and set
 `#define AIRLABS_API_KEY "your-key"` in the gitignored `include/secrets.h`, then rebuild
 and flash. Leave the key empty or unset to make no requests and show no times.
 
-The overview and radar hero panels and the overhead card show `Dep` and `Arr` in their
-respective **airport-local times**, not the device's `TZ_INFO`. The free tier provides
-scheduled times. If AirLabs also returns estimated (`e`) or actual (`a`) times or a delay
-(`+15m`), the panel shows those too. The footer credits AirLabs when times are shown.
+The overview and radar hero panels and the overhead card show `Dep` and `Arr` in the
+display's local time zone (`TZ_INFO`), converted from AirLabs' UTC timestamps
+(`*_ts`, else `*_utc`). AirLabs' airport-local strings (`dep_time`, `arr_time`) carry no
+offset, so they are never shown; a response with no UTC-based times counts as a miss.
+If AirLabs returns estimated (`e`) or actual (`a`) times or a delay (`+15m`), the panel
+shows those too. The footer credits AirLabs when times are shown.
 
 Only the on-screen hero is queried, by its ADS-B callsign (`flight_icao`); list rows never
 trigger a lookup. AirLabs returns its closest match by flight number, so coverage and match
-accuracy can vary. Results and misses are cached in memory for six hours (or until the
-reported arrival if a timestamp is available, bounded to 30 minutes–12 hours). Missing times
+accuracy can vary. Results and misses are cached in memory for six hours (hits last until
+the reported arrival, bounded to 30 minutes–12 hours). Missing times
 do not trigger retries within that window. Requests back off on errors and rate limits,
 and serial `[times]` lines show results and the day's usage, never the key.
 
