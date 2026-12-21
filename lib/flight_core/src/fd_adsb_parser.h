@@ -39,7 +39,7 @@ ParseStats parseAdsbResponse(TInput&& input, const FilterOptions& opts, NearbyLi
   DeserializationError err =
       deserializeJson(doc, input, DeserializationOption::Filter(filter), DeserializationOption::NestingLimit(6));
   if (err) {
-    out = NearbyList();
+    out.clear();
     return ParseStats();
   }
   return extractNearby(doc.as<JsonVariantConst>(), opts, out);

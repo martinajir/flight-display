@@ -6,6 +6,7 @@
 #include "fd_aircraft.h"
 #include "fd_route.h"
 #include "fd_scheduler.h"
+#include "fd_trail.h"
 
 namespace fd {
 
@@ -21,7 +22,10 @@ struct AppStatus {
   uint32_t staleAfterMs = 120000;
   char lastError[40] = "";       // short description of the most recent failure ("" if none)
   double radiusKm = 15.0;
-  const RouteInfo* heroRoute = nullptr;  // route for snapshot.items[0], if known
+  // The aircraft shown in detail ("hero"): an index into snapshot, 0 = nearest.
+  int highlighted = 0;
+  const RouteInfo* heroRoute = nullptr;  // route for the hero, if known
+  const Trail* heroTrail = nullptr;      // recent positions of the hero, if tracked
   char lastSeenCallsign[9] = "";         // most recent hero, for the empty-sky screen
   char lastSeenTime[6] = "";
 };
@@ -31,6 +35,13 @@ struct ScreenRow {
   std::string type;
   std::string alt;
   std::string dist;
+};
+
+// One aircraft on the radar map, nearest first (index 0 is the hero).
+struct MapBlip {
+  float distanceKm = 0;
+  float bearingDeg = 0;
+  int trackDeg = -1;  // rounded to 10 degrees; -1 if unknown
 };
 
 struct ScreenModel {
@@ -49,10 +60,18 @@ struct ScreenModel {
   std::string heroAircraft;  // "A320  G-EUYM"
   std::string heroAlt, heroSpeed, heroDist, heroDir;
 
-  // Flights: side list (up to kMaxAircraft - 1 rows)
+  // Flights: side list (up to kMaxListed - 1 rows)
   std::string listHeader;
-  ScreenRow rows[kMaxAircraft - 1];
+  ScreenRow rows[kMaxListed - 1];
   int rowCount = 0;
+
+  // Flights: every aircraft kept in the snapshot (radar map; blips[highlight] is the hero)
+  double radiusKm = 15.0;
+  MapBlip blips[kMaxAircraft];
+  int blipCount = 0;
+  int highlight = 0;
+  PolarPoint trail[kTrailPoints];  // hero's recent positions, oldest first
+  int trailCount = 0;
 
   // Status + footer
   std::string banner;      // non-empty when data is stale or unavailable
@@ -60,14 +79,19 @@ struct ScreenModel {
   std::string updated;     // "Updated 14:32"
 
   // Identity of the content, excluding the clock-only footer, for redraw decisions.
-  std::string contentKey() const;
+  // Map positions only count when the map view is showing.
+  std::string contentKey(bool mapView = false) const;
 };
+
+// The hero (AppStatus::highlighted, falling back to the nearest), or nullptr if none.
+const Aircraft* heroAircraft(const AppStatus& st);
 
 ScreenModel buildScreenModel(const AppStatus& st);
 
 std::string formatThousands(long value);
 std::string formatAltitude(const Aircraft& ac);  // "12,350 ft" or "--"
 std::string formatDistanceKm(double km);         // "8.1 km"
+std::string formatRadiusKm(double km);           // "15 km", "7.5 km"
 const char* displayIdent(const Aircraft& ac);
 
 }  // namespace fd

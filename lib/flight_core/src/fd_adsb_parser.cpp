@@ -72,7 +72,7 @@ bool normaliseCallsign(const char* raw, char* dest, int destSize) {
 }
 
 ParseStats extractNearby(JsonVariantConst root, const FilterOptions& opts, NearbyList& out) {
-  out = NearbyList();
+  out.clear();
   ParseStats stats;
   JsonArrayConst list = root["ac"].as<JsonArrayConst>();
   if (list.isNull()) {

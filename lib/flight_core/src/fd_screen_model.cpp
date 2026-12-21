@@ -23,13 +23,18 @@ std::string creditFor(DataSource s) {
   }
 }
 
-std::string radiusText(double km) {
+int roundedTrack(const Aircraft& ac) {
+  if (!ac.hasTrack) return -1;
+  return (static_cast<int>(std::lround(ac.trackDeg / 10.0f)) * 10 % 360 + 360) % 360;
+}
+
+}  // namespace
+
+std::string formatRadiusKm(double km) {
   char buf[24];
   std::snprintf(buf, sizeof(buf), "%g km", std::round(km * 10.0) / 10.0);
   return buf;
 }
-
-}  // namespace
 
 std::string formatThousands(long value) {
   char digits[24];
@@ -61,7 +66,7 @@ const char* displayIdent(const Aircraft& ac) {
   return "?";
 }
 
-std::string ScreenModel::contentKey() const {
+std::string ScreenModel::contentKey(bool mapView) const {
   std::string k;
   auto add = [&k](const std::string& s) {
     k += s;
@@ -69,6 +74,7 @@ std::string ScreenModel::contentKey() const {
   };
   k += static_cast<char>('0' + static_cast<int>(kind));
   k += stale ? 'S' : 'F';
+  if (blipCount > 0) k += std::to_string(blips[highlight].trackDeg);  // hero plane icon
   for (const std::string* s : {&headline, &detail, &heroIdent, &heroAirline, &originCode, &originCity, &destCode,
                                &destCity, &heroAircraft, &heroAlt, &heroSpeed, &heroDist, &heroDir, &listHeader,
                                &banner, &credit}) {
@@ -80,12 +86,31 @@ std::string ScreenModel::contentKey() const {
     add(rows[i].alt);
     add(rows[i].dist);
   }
+  if (mapView) {
+    k += 'M';
+    k += std::to_string(highlight);
+    // Roughly one-pixel resolution on the radar, for the planes and the hero's trail.
+    auto addPos = [&](float distKm, float bearingDeg, const std::string& extra) {
+      add(std::to_string(std::lround(distKm / radiusKm * 100)) + "/" + std::to_string(std::lround(bearingDeg)) + extra);
+    };
+    for (int i = 0; i < blipCount; ++i) {
+      addPos(blips[i].distanceKm, blips[i].bearingDeg, "/" + std::to_string(blips[i].trackDeg));
+    }
+    k += 'T';
+    for (int i = 0; i < trailCount; ++i) addPos(trail[i].distanceKm, trail[i].bearingDeg, "");
+  }
   return k;
+}
+
+const Aircraft* heroAircraft(const AppStatus& st) {
+  const NearbyList& list = st.snapshot;
+  if (list.count == 0) return nullptr;
+  return &list.items[st.highlighted >= 0 && st.highlighted < list.count ? st.highlighted : 0];
 }
 
 ScreenModel buildScreenModel(const AppStatus& st) {
   ScreenModel m;
-  const std::string radius = radiusText(st.radiusKm);
+  const std::string radius = formatRadiusKm(st.radiusKm);
 
   if (!st.hasSnapshot) {
     m.kind = ScreenModel::Kind::Waiting;
@@ -141,7 +166,8 @@ ScreenModel buildScreenModel(const AppStatus& st) {
   }
 
   m.kind = ScreenModel::Kind::Flights;
-  const Aircraft& hero = list.items[0];
+  const Aircraft& hero = *heroAircraft(st);
+  m.highlight = static_cast<int>(&hero - list.items);
   m.heroIdent = displayIdent(hero);
   if (st.heroRoute) {
     m.heroAirline = st.heroRoute->airline;
@@ -180,13 +206,25 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     std::snprintf(header, sizeof(header), "%d aircraft within %s", list.totalInRadius, radius.c_str());
   }
   m.listHeader = header;
-  for (int i = 1; i < list.count && m.rowCount < kMaxAircraft - 1; ++i) {
+  for (int i = 0; i < list.count && m.rowCount < kMaxListed - 1; ++i) {
+    if (i == m.highlight) continue;
     const Aircraft& ac = list.items[i];
     ScreenRow& r = m.rows[m.rowCount++];
     r.ident = displayIdent(ac);
     r.type = ac.typeCode[0] ? ac.typeCode : kUnknown;
     r.alt = formatAltitude(ac);
     r.dist = formatDistanceKm(ac.distanceKm);
+  }
+  m.radiusKm = st.radiusKm;
+  for (int i = 0; i < list.count; ++i) {
+    MapBlip& b = m.blips[m.blipCount++];
+    b.distanceKm = static_cast<float>(list.items[i].distanceKm);
+    b.bearingDeg = static_cast<float>(list.items[i].bearingDeg);
+    b.trackDeg = roundedTrack(list.items[i]);
+  }
+  if (st.heroTrail) {
+    m.trailCount = st.heroTrail->count;
+    for (int i = 0; i < m.trailCount; ++i) m.trail[i] = st.heroTrail->points[i];
   }
   return m;
 }

@@ -2,9 +2,12 @@
 
 #include <GxEPD2_BW.h>
 #include <SPI.h>
+#include <algorithm>
+#include <cstdlib>
 #include <U8g2_for_Adafruit_GFX.h>
 
 #include "config.h"
+#include "fd_radar.h"
 #include "pins.h"
 
 namespace display {
@@ -25,6 +28,13 @@ constexpr int kH = Panel::HEIGHT;  // 272
 constexpr int kSplitX = 484;       // hero | list divider
 constexpr int kBannerTop = 214;
 constexpr int kFooterLine = 244;
+
+// Radar map: full-height north-up circle on the left, compact hero panel on the right
+// (the banner and footer only span the panel).
+constexpr int kRadarCx = 136;
+constexpr int kRadarCy = 136;
+constexpr int kRadarR = 130;
+constexpr int kMapPanelX = 280;
 
 int textWidth(const std::string& s) { return u8g2.getUTF8Width(s.c_str()); }
 
@@ -67,29 +77,58 @@ void drawArrow(int x, int yMid, int len) {
   epd.fillTriangle(x + len - 10, yMid - 7, x + len - 10, yMid + 7, x + len, yMid, GxEPD_BLACK);
 }
 
-void drawHero(const fd::ScreenModel& m) {
-  const int left = 12, right = kSplitX - 12;
-  int x = text(left, 48, m.heroIdent, u8g2_font_helvB24_tf, 220);
-  if (!m.heroAirline.empty()) text(x + 16, 46, m.heroAirline, u8g2_font_helvR14_tf, right - x - 16);
+// Filled plane silhouette rotated to trackDeg; a ringed dot when the track is unknown.
+void drawPlane(int cx, int cy, int size, int trackDeg) {
+  if (trackDeg < 0) {
+    epd.drawCircle(cx, cy, size / 2 + 1, GxEPD_BLACK);
+    epd.fillCircle(cx, cy, 1, GxEPD_BLACK);
+    return;
+  }
+  fd::Triangle t[fd::kPlaneTriangles];
+  const int n = fd::planeIcon(static_cast<float>(trackDeg), static_cast<float>(size), t);
+  for (int i = 0; i < n; ++i) {
+    epd.fillTriangle(cx + t[i].a.dx, cy + t[i].a.dy, cx + t[i].b.dx, cy + t[i].b.dy, cx + t[i].c.dx,
+                     cy + t[i].c.dy, GxEPD_BLACK);
+  }
+}
+
+// Fonts and positions for the hero details: large on the overview, compact beside the radar.
+struct HeroStyle {
+  const uint8_t *ident, *airline, *code, *city, *aircraft, *value;
+  int identY, routeY, arrowDy, aircraftY, labelY, valueY, icon, cityW;
+  int colDx[4];
+};
+constexpr HeroStyle kOverviewHero{u8g2_font_helvB24_tf, u8g2_font_helvR14_tf, u8g2_font_helvB18_tf,
+                                  u8g2_font_helvR12_tf, u8g2_font_helvR14_tf, u8g2_font_helvB18_tf,
+                                  48, 92, 7, 128, 168, 198, 13, 110, {0, 128, 226, 338}};
+constexpr HeroStyle kMapHero{u8g2_font_helvB18_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
+                             u8g2_font_helvR10_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
+                             40, 80, 5, 112, 150, 174, 10, 130, {0, 120, 210, 310}};
+
+// Hero details between x = left and right.
+void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right) {
+  int x = text(left, s.identY, m.heroIdent, s.ident, 220);
+  drawPlane(x + s.icon + 7, s.identY - s.icon + 1, s.icon, m.blips[m.highlight].trackDeg);
+  x += 2 * s.icon + 8;
+  if (!m.heroAirline.empty()) text(x + 16, s.identY - 2, m.heroAirline, s.airline, right - x - 16);
 
   if (!m.originCode.empty()) {
-    const int cityW = 110;  // each city name is shortened to fit
-    x = text(left, 92, m.originCode, u8g2_font_helvB18_tf);
-    x = text(x + 6, 92, m.originCity, u8g2_font_helvR12_tf, cityW);
-    drawArrow(x + 10, 85, 30);
-    x = text(x + 50, 92, m.destCode, u8g2_font_helvB18_tf);
-    text(x + 6, 92, m.destCity, u8g2_font_helvR12_tf, right - x - 6);
+    x = text(left, s.routeY, m.originCode, s.code);
+    x = text(x + 6, s.routeY, m.originCity, s.city, s.cityW);  // each city is shortened to fit
+    drawArrow(x + 10, s.routeY - s.arrowDy, 30);
+    x = text(x + 50, s.routeY, m.destCode, s.code);
+    text(x + 6, s.routeY, m.destCity, s.city, right - x - 6);
   } else {
-    text(left, 90, "Route unknown", u8g2_font_helvR12_tf);
+    text(left, s.routeY - 2, "Route unknown", s.city);
   }
-  text(left, 128, m.heroAircraft, u8g2_font_helvR14_tf, right - left);
+  text(left, s.aircraftY, m.heroAircraft, s.aircraft, right - left);
 
   static const char* const kLabels[4] = {"ALTITUDE", "SPEED", "DISTANCE", "DIRECTION"};
   const std::string* values[4] = {&m.heroAlt, &m.heroSpeed, &m.heroDist, &m.heroDir};
-  const int colX[4] = {left, left + 128, left + 226, left + 338};
   for (int i = 0; i < 4; ++i) {
-    text(colX[i], 168, kLabels[i], u8g2_font_helvR08_tf);
-    text(colX[i], 198, *values[i], u8g2_font_helvB18_tf, (i < 3 ? colX[i + 1] - 6 : right) - colX[i]);
+    const int cx = left + s.colDx[i];
+    text(cx, s.labelY, kLabels[i], u8g2_font_helvR08_tf);
+    text(cx, s.valueY, *values[i], s.value, (i < 3 ? left + s.colDx[i + 1] - 6 : right) - cx);
   }
 }
 
@@ -107,33 +146,98 @@ void drawList(const fd::ScreenModel& m) {
   }
 }
 
-void drawBannerAndFooter(const fd::ScreenModel& m) {
+// Banner and footer from x = left to the right edge.
+void drawBannerAndFooter(const fd::ScreenModel& m, int left) {
   if (!m.banner.empty()) {
-    epd.fillRect(0, kBannerTop, kW, kFooterLine - kBannerTop - 2, GxEPD_BLACK);
+    epd.fillRect(left, kBannerTop, kW - left, kFooterLine - kBannerTop - 2, GxEPD_BLACK);
     u8g2.setForegroundColor(GxEPD_WHITE);
     u8g2.setBackgroundColor(GxEPD_BLACK);
-    text(10, kBannerTop + 20, m.banner, u8g2_font_helvB12_tf, kW - 20);
+    text(left + 10, kBannerTop + 20, m.banner, u8g2_font_helvB12_tf, kW - left - 20);
     u8g2.setForegroundColor(GxEPD_BLACK);
     u8g2.setBackgroundColor(GxEPD_WHITE);
   }
-  epd.drawFastHLine(0, kFooterLine, kW, GxEPD_BLACK);
+  epd.drawFastHLine(left, kFooterLine, kW - left, GxEPD_BLACK);
   u8g2.setFont(u8g2_font_helvR10_tf);
   const int updatedW = m.updated.empty() ? 0 : textWidth(m.updated) + 20;
-  text(8, kH - 9, m.credit, u8g2_font_helvR10_tf, kW - 16 - updatedW);
+  text(left + 8, kH - 9, m.credit, u8g2_font_helvR10_tf, kW - left - 16 - updatedW);
   if (!m.updated.empty()) textRight(kW - 8, kH - 9, m.updated, u8g2_font_helvR10_tf);
 }
 
-void drawModel(const fd::ScreenModel& m) {
+fd::Offset radarPoint(float distanceKm, float bearingDeg, double radiusKm) {
+  const fd::Offset o = fd::radarOffset(distanceKm, bearingDeg, radiusKm, kRadarR);
+  return {kRadarCx + o.dx, kRadarCy + o.dy};
+}
+
+// The hero's recent positions: a dot per fix, joined by a dotted line.
+void drawTrail(const fd::ScreenModel& m) {
+  fd::Offset prev{};
+  for (int i = 0; i < m.trailCount; ++i) {
+    const fd::Offset p = radarPoint(m.trail[i].distanceKm, m.trail[i].bearingDeg, m.radiusKm);
+    epd.fillCircle(p.dx, p.dy, 2, GxEPD_BLACK);
+    if (i > 0) {
+      const int n = std::max(std::abs(p.dx - prev.dx), std::abs(p.dy - prev.dy));
+      for (int k = 4; k < n; k += 4) {
+        epd.fillRect(prev.dx + (p.dx - prev.dx) * k / n, prev.dy + (p.dy - prev.dy) * k / n, 2, 2, GxEPD_BLACK);
+      }
+    }
+    prev = p;
+  }
+}
+
+void drawRadar(const fd::ScreenModel& m) {
+  epd.drawCircle(kRadarCx, kRadarCy, kRadarR, GxEPD_BLACK);
+  epd.drawCircle(kRadarCx, kRadarCy, kRadarR / 2, GxEPD_BLACK);
+  text(kRadarCx + 4, kRadarCy - kRadarR + 14, fd::formatRadiusKm(m.radiusKm), u8g2_font_helvR08_tf);
+  text(kRadarCx + 4, kRadarCy - kRadarR / 2 + 14, fd::formatRadiusKm(m.radiusKm / 2), u8g2_font_helvR08_tf);
+  // North marker above the outer ring, and home at the centre.
+  epd.drawFastVLine(kRadarCx, kRadarCy - kRadarR - 3, 9, GxEPD_BLACK);
+  u8g2.setFont(u8g2_font_helvB10_tf);
+  u8g2.setCursor(kRadarCx - 14, kRadarCy - kRadarR + 16);
+  u8g2.print("N");
+  epd.drawFastHLine(kRadarCx - 4, kRadarCy, 9, GxEPD_BLACK);
+  epd.drawFastVLine(kRadarCx, kRadarCy - 4, 9, GxEPD_BLACK);
+
+  drawTrail(m);
+  // Other aircraft farthest first, then the hero on top, ringed.
+  for (int i = m.blipCount - 1; i >= 0; --i) {
+    if (i == m.highlight) continue;
+    const fd::Offset p = radarPoint(m.blips[i].distanceKm, m.blips[i].bearingDeg, m.radiusKm);
+    drawPlane(p.dx, p.dy, 8, m.blips[i].trackDeg);
+  }
+  if (m.blipCount > 0) {
+    const fd::MapBlip& b = m.blips[m.highlight];
+    const fd::Offset p = radarPoint(b.distanceKm, b.bearingDeg, m.radiusKm);
+    epd.fillCircle(p.dx, p.dy, 14, GxEPD_WHITE);
+    epd.drawCircle(p.dx, p.dy, 14, GxEPD_BLACK);
+    epd.drawCircle(p.dx, p.dy, 13, GxEPD_BLACK);
+    drawPlane(p.dx, p.dy, 12, b.trackDeg);
+  }
+}
+
+void drawModel(const fd::ScreenModel& m, bool mapView) {
   epd.fillScreen(GxEPD_WHITE);
-  if (m.kind == fd::ScreenModel::Kind::Flights) {
-    drawHero(m);
+  const bool flights = m.kind == fd::ScreenModel::Kind::Flights;
+  if (mapView) {
+    drawRadar(m);
+    epd.drawFastVLine(kMapPanelX, 8, kH - 16, GxEPD_BLACK);
+    if (flights) {
+      drawHero(m, kMapHero, kMapPanelX + 14, kW - 10);
+    } else {
+      text(kMapPanelX + 14, 90, m.headline, u8g2_font_helvB18_tf, kW - kMapPanelX - 24);
+      text(kMapPanelX + 14, 124, m.detail, u8g2_font_helvR12_tf, kW - kMapPanelX - 24);
+    }
+    drawBannerAndFooter(m, kMapPanelX + 1);
+    return;
+  }
+  if (flights) {
+    drawHero(m, kOverviewHero, 12, kSplitX - 12);
     epd.drawFastVLine(kSplitX, 8, kBannerTop - 16, GxEPD_BLACK);
     drawList(m);
   } else {
     textCentered(110, m.headline, u8g2_font_helvB24_tf);
     textCentered(150, m.detail, u8g2_font_helvR14_tf);
   }
-  drawBannerAndFooter(m);
+  drawBannerAndFooter(m, 0);
 }
 
 }  // namespace
@@ -153,7 +257,7 @@ void begin() {
   u8g2.setBackgroundColor(GxEPD_WHITE);
 }
 
-void render(const fd::ScreenModel& m) {
+void render(const fd::ScreenModel& m, bool mapView) {
   const bool full = partialSinceFull >= kFullRefreshEvery;
   if (full) {
     epd.setFullWindow();
@@ -163,7 +267,7 @@ void render(const fd::ScreenModel& m) {
   const uint32_t t0 = millis();
   epd.firstPage();
   do {
-    drawModel(m);
+    drawModel(m, mapView);
   } while (epd.nextPage());
   epd.powerOff();
   partialSinceFull = full ? 0 : partialSinceFull + 1;

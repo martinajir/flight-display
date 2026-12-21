@@ -9,11 +9,16 @@
 #include "fd_route.h"
 #include "fd_scheduler.h"
 #include "fd_screen_model.h"
+#include "fd_trail.h"
 #include "net.h"
+#include "pins.h"
 
 static_assert(HOME_LAT >= -90.0 && HOME_LAT <= 90.0, "HOME_LAT out of range");
 static_assert(HOME_LON >= -180.0 && HOME_LON <= 180.0, "HOME_LON out of range");
 static_assert(RADIUS_KM > 0 && RADIUS_KM <= 100, "RADIUS_KM should be in (0, 100]");
+
+// The default 8 KB is tight once a TLS handshake, JSON parsing and rendering share loop().
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 namespace {
 
@@ -23,6 +28,7 @@ fd::RouteCache routeCache;
 // adsbdb: at most one lookup per 2 s, backoff from 2 min (or Retry-After) on failures.
 fd::SourceGate routeGate(2000, 120000, 1800000);
 fd::AppStatus status;
+fd::TrailStore trails;  // built from each successful poll; no extra requests
 
 char adsbFiUrl[128];
 char adsbLolUrl[128];
@@ -34,8 +40,29 @@ uint64_t lastDrawMs = 0;
 
 uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
+// The MENU button (bottom, active-low) toggles overview <-> radar map. The interrupt latches
+// presses made while a fetch is blocking the loop. A press counts once, only after the line
+// has been quiet for kDebounceMs, and the button re-arms only after it has been seen
+// released, so contact bounce on press or release never toggles twice.
+constexpr uint32_t kDebounceMs = 40;
+volatile bool menuPressed = false;
+volatile bool menuArmed = true;
+volatile uint32_t menuLastEdgeMs = 0;
+bool mapView = false;
+
+void IRAM_ATTR onMenuEdge() {
+  const uint32_t now = millis();
+  if (digitalRead(BTN_MENU) == HIGH) {
+    menuArmed = true;
+  } else if (menuArmed && now - menuLastEdgeMs > kDebounceMs) {
+    menuArmed = false;
+    menuPressed = true;
+  }
+  menuLastEdgeMs = now;
+}
+
 void fetchAircraft(fd::DataSource src) {
-  fd::NearbyList list;
+  static fd::NearbyList list;  // ~4 KB: keep it off the loop task's stack
   fd::ParseStats stats;
   planner.onAttempt(src, nowMs());
   const bool isFi = src == fd::DataSource::AdsbFi;
@@ -69,14 +96,15 @@ void fetchAircraft(fd::DataSource src) {
   status.snapshotMs = now;
   net::localHHMM(status.snapshotTime);
   status.lastError[0] = '\0';
-  if (list.count > 0) {
-    fd::copyUtf8(status.lastSeenCallsign, sizeof(status.lastSeenCallsign), fd::displayIdent(list.items[0]));
+  trails.update(list, now);
+  if (const fd::Aircraft* hero = fd::heroAircraft(status)) {
+    fd::copyUtf8(status.lastSeenCallsign, sizeof(status.lastSeenCallsign), fd::displayIdent(*hero));
     memcpy(status.lastSeenTime, status.snapshotTime, sizeof(status.lastSeenTime));
   }
   Serial.printf("[fetch] %s: %d raw, %d in %.1f km (ground %d, no-pos %d, stale %d, outside %d)\n",
                 fd::sourceName(src), stats.raw, list.totalInRadius, filterOpts.radiusKm, stats.rejectedGround,
                 stats.rejectedNoPosition, stats.rejectedStale, stats.rejectedOutside);
-  for (int i = 0; i < list.count; ++i) {
+  for (int i = 0; i < list.count && i < fd::kMaxListed; ++i) {
     const fd::Aircraft& a = list.items[i];
     Serial.printf("  %d. %-8s %-4s %-8s %6ld ft %5.1f km %s\n", i + 1, fd::displayIdent(a), a.typeCode,
                   a.registration, a.hasAltitude ? static_cast<long>(a.altitudeFt) : -1L, a.distanceKm,
@@ -84,11 +112,12 @@ void fetchAircraft(fd::DataSource src) {
   }
 }
 
-// Best-effort route for the closest aircraft only; cached (hits and misses).
+// Best-effort route for the hero only; cached (hits and misses).
 void updateHeroRoute() {
   status.heroRoute = nullptr;
-  if (status.snapshot.count == 0) return;
-  const char* cs = status.snapshot.items[0].callsign;
+  const fd::Aircraft* hero = fd::heroAircraft(status);
+  if (!hero) return;
+  const char* cs = hero->callsign;
   if (!*cs) return;
   const uint64_t now = nowMs();
   status.heroRoute = routeCache.find(cs, now);
@@ -124,10 +153,12 @@ void maybeRedraw() {
   const uint64_t now = nowMs();
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
+  const fd::Aircraft* hero = fd::heroAircraft(status);
+  status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
   const fd::ScreenModel model = fd::buildScreenModel(status);
-  std::string key = model.contentKey();
+  std::string key = model.contentKey(mapView);
   if (key == lastDrawnKey && lastDrawMs != 0 && now - lastDrawMs < kMinRedrawMs) return;
-  display::render(model);
+  display::render(model, mapView);
   lastDrawnKey = std::move(key);
   lastDrawMs = now;
 }
@@ -153,12 +184,21 @@ void setup() {
                 static_cast<double>(RADIUS_KM), nm, static_cast<unsigned>(POLL_INTERVAL_S),
                 static_cast<unsigned long>(planner.fallbackMinIntervalMs() / 1000));
 
+  pinMode(BTN_MENU, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BTN_MENU), onMenuEdge, CHANGE);
+
   display::begin();
   maybeRedraw();
   net::begin();
 }
 
 void loop() {
+  if (menuPressed) {
+    menuPressed = false;
+    mapView = !mapView;
+    Serial.printf("[ui] menu -> %s view\n", mapView ? "map" : "overview");
+    maybeRedraw();  // before any fetch, so the press feels prompt
+  }
   net::maintain();
   if (net::wifiConnected()) {
     const fd::DataSource src = planner.next(nowMs());
@@ -168,5 +208,5 @@ void loop() {
     }
   }
   maybeRedraw();
-  delay(250);
+  for (int i = 0; i < 25 && !menuPressed; ++i) delay(10);
 }
