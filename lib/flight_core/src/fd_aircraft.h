@@ -25,11 +25,17 @@ struct Aircraft {
   double bearingDeg = 0;   // from home to aircraft
 };
 
-// Nearest-first aircraft within the configured radius.
+// Nearest-first aircraft within the configured radius. About 4 KB: never create temporaries
+// of it on the 8-16 KB loop task stack (e.g. `list = NearbyList()`); use clear().
 struct NearbyList {
   Aircraft items[kMaxAircraft];
   int count = 0;          // number of entries in items (<= kMaxAircraft)
   int totalInRadius = 0;  // all valid airborne aircraft within radius (may exceed count)
+
+  void clear() {
+    count = 0;
+    totalInRadius = 0;
+  }
 };
 
 struct FilterOptions {

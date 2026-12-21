@@ -16,6 +16,9 @@ static_assert(HOME_LAT >= -90.0 && HOME_LAT <= 90.0, "HOME_LAT out of range");
 static_assert(HOME_LON >= -180.0 && HOME_LON <= 180.0, "HOME_LON out of range");
 static_assert(RADIUS_KM > 0 && RADIUS_KM <= 100, "RADIUS_KM should be in (0, 100]");
 
+// The default 8 KB is tight once a TLS handshake, JSON parsing and rendering share loop().
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+
 namespace {
 
 fd::FilterOptions filterOpts;
@@ -50,7 +53,7 @@ void IRAM_ATTR onClickEdge() {
 }
 
 void fetchAircraft(fd::DataSource src) {
-  static fd::NearbyList list;  // ~3.5 KB: keep it off the loop task's stack
+  static fd::NearbyList list;  // ~4 KB: keep it off the loop task's stack
   fd::ParseStats stats;
   planner.onAttempt(src, nowMs());
   const bool isFi = src == fd::DataSource::AdsbFi;
