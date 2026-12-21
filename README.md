@@ -27,12 +27,10 @@ EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK
 |---|---|---|
 | [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
 | [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
-| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the aircraft in the overview list (highlighted first) | At most one callsign is looked up after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
-| [hexdb.io](https://hexdb.io) (`/api/v2/routes/{callsign}`) | Fallback route, **only** when adsbdb has no route for a callsign | Free for personal use, no key. Per IP: 70 uncached requests per 10 s (then 429), and 420 per minute triggers a 24 h block (403). We send at most one hexdb request per poll, only after an adsbdb "no route", never after adsbdb errors. Results share the cache above, as the terms ask, and requests carry a `User-Agent` naming this project. Failures back off from 2 min (or `Retry-After`; 24 h after a 403). Only a "no route" from both services is cached as unknown; if hexdb errors or is backing off, the callsign is retried once hexdb may be asked again. Data may be out of date. |
+| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the aircraft in the overview list (highlighted first) | At most one new lookup after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
 
 The screen footer always credits the source of the data currently shown
-(`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` and/or `hexdb.io`
-for the routes on screen).
+(`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` when a route is shown).
 
 The APIs take a whole number of nautical miles, so the firmware queries
 `ceil(15 km / 1.852)` = 9 NM and then applies the exact 15 km radius on the device.
@@ -61,10 +59,9 @@ The APIs take a whole number of nautical miles, so the firmware queries
 ### Overview list
 
 Each row shows the route as IATA codes with a small arrow (`LHR → NCE`), then the type,
-altitude and distance. Until a route is known, or if neither adsbdb nor hexdb knows the
-callsign, the row shows the callsign instead (or the registration or ICAO hex if there is
-no callsign). hexdb has no city names, so its routes show shortened airport names
-(e.g. `Heathrow`) beside the codes in the detail panel. The highlighted row is inverted.
+altitude and distance. Until a route is known, or if adsbdb doesn't know the callsign, the
+row shows the callsign instead (or the registration or ICAO hex if there is no callsign).
+The highlighted row is inverted.
 
 ### Radar map
 
@@ -90,7 +87,7 @@ redraw. Refreshes are partial except for the periodic full refresh.
 - When its route is known, a dashed line runs from it towards its destination airport,
   ending in an arrowhead and the airport code (e.g. `NCE`). An airport within the radius
   is marked at its position; a farther one where that line meets the outer ring. The
-  airport's position comes from the same route lookup; no extra requests.
+  airport's position comes from the same adsbdb lookup; no extra requests.
 - Its flight path is drawn under the planes as dots joined by a dotted line: one dot per
   poll in which it moved, up to the last 12 (about 6 minutes at 30 s polls). The path is
   built on the board from each successful poll, so it starts empty after a reset and only
@@ -147,13 +144,12 @@ again. Press **RESET** after flashing.
    **Looking for aircraft**.
 3. `[wifi] connected, IP ...`, then every 30 s a line like
    `[fetch] adsb.fi: 23 raw, 4 in 15.0 km (ground 2, no-pos 1, stale 0, outside 16)`
-   followed by the nearest aircraft, and `[route] BAW123: adsbdb LHR -> NCE` (or
-   `adsbdb unknown`, followed by `hexdb MLA -> LHR` or `hexdb unknown`).
+   followed by the nearest aircraft, and `[route] BAW123: British Airways LHR -> NCE`
+   (or `unknown`).
 4. The panel shows the highlighted aircraft on the left and the list on the right. Over
    the next few polls the rows switch from callsigns to routes such as `LHR → NCE`, one per
    poll (each with a `[route] ...` log line). The
-   footer shows `Data: adsb.fi | Routes: adsbdb.com` (plus `hexdb.io` when a hexdb route is
-   on screen) and `Updated HH:MM`. With nothing
+   footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
    nearby it shows **Clear skies**.
 5. Turn the knob to select a different row (`[ui] knob down -> highlight ...` or
    `[ui] knob up -> highlight ...`). Click to see `[ui] knob click -> map view (highlight: ...)`

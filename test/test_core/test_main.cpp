@@ -206,118 +206,6 @@ void test_adsbdb_route_parsing() {
   TEST_ASSERT_EQUAL(RouteParse::Error, parseAdsbdbRoute(200, R"({"response":{"flightroute":)", r));
 }
 
-void test_hexdb_route_parsing() {
-  // Live response for KMM102 (adsbdb has no route for it).
-  static const char kHexdb[] =
-      R"JSON({"callsign": "KMM102", "origin": {"icao": "LMML", "iata": "MLA", "name": "Malta International Airport (Luqa Airport)", "country_code": "MT", "region": "Luqa", "latitude": 35.8575, "longitude": 14.4775}, "destination": {"icao": "EGLL", "iata": "LHR", "name": "Heathrow Airport", "country_code": "GB", "region": "England", "latitude": 51.4775, "longitude": -0.461389}, "airports": [], "updated_at": "2025-05-18T18:30:22Z"})JSON";
-  RouteInfo r;
-  TEST_ASSERT_EQUAL(RouteParse::Found, parseHexdbRoute(200, kHexdb, r));
-  TEST_ASSERT_TRUE(r.fromHexdb);
-  TEST_ASSERT_EQUAL_STRING("MLA", r.originIata);
-  TEST_ASSERT_EQUAL_STRING("Malta International", r.originCity);
-  TEST_ASSERT_EQUAL_STRING("LHR", r.destIata);
-  TEST_ASSERT_EQUAL_STRING("Heathrow", r.destCity);
-  TEST_ASSERT_TRUE(r.hasDestPos);
-  TEST_ASSERT_FLOAT_WITHIN(1e-4, 51.4775, r.destLat);
-
-  // No IATA code: ICAO; no name: region.
-  TEST_ASSERT_EQUAL(RouteParse::Found,
-                    parseHexdbRoute(200, R"({"origin":{"icao":"EGLL","iata":"","name":"Heathrow Airport"},
-                                             "destination":{"icao":"LXGB","region":"Gibraltar"}})",
-                                    r));
-  TEST_ASSERT_EQUAL_STRING("EGLL", r.originIata);
-  TEST_ASSERT_EQUAL_STRING("Gibraltar", r.destCity);
-  TEST_ASSERT_FALSE(r.hasDestPos);
-
-  TEST_ASSERT_EQUAL(RouteParse::NotFound,
-                    parseHexdbRoute(404, R"({"error":{"status":404,"code":"route_not_found"}})", r));
-  TEST_ASSERT_EQUAL(RouteParse::NotFound, parseHexdbRoute(200, R"({"origin":{"iata":"MLA"}})", r));
-  TEST_ASSERT_EQUAL(RouteParse::Error, parseHexdbRoute(429, "", r));
-  TEST_ASSERT_EQUAL(RouteParse::Error, parseHexdbRoute(403, "", r));
-}
-
-// Fake fetcher for lookupRoute(): scripted results per source, counting calls.
-RouteParse fakeResult[2];
-int fakeCalls[2];
-RouteParse fakeFetch(RouteSource src, const char*, RouteInfo& out, uint32_t& retryAfterMs) {
-  const int i = static_cast<int>(src);
-  ++fakeCalls[i];
-  out = RouteInfo();
-  std::strcpy(out.originIata, i ? "MLA" : "LHR");
-  std::strcpy(out.destIata, i ? "LHR" : "NCE");
-  out.fromHexdb = i == 1;
-  retryAfterMs = fakeResult[i] == RouteParse::Error ? 60000 : 0;
-  return fakeResult[i];
-}
-
-void test_hexdb_only_after_adsbdb_has_no_route() {
-  auto run = [](RouteParse adsbdb, RouteParse hexdb, RouteCache& cache, SourceGate& a, SourceGate& h,
-                uint64_t now = 0) {
-    fakeResult[0] = adsbdb;
-    fakeResult[1] = hexdb;
-    fakeCalls[0] = fakeCalls[1] = 0;
-    return lookupRoute("TST1", now, cache, a, h, fakeFetch);
-  };
-  {  // adsbdb hit: hexdb never asked
-    RouteCache c;
-    SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
-    TEST_ASSERT_TRUE(run(RouteParse::Found, RouteParse::Found, c, a, h));
-    TEST_ASSERT_EQUAL_INT(0, fakeCalls[1]);
-    TEST_ASSERT_FALSE(c.find("TST1", 0)->fromHexdb);
-  }
-  {  // adsbdb error (transport, 5xx, 429): back off adsbdb, no hexdb, nothing cached
-    RouteCache c;
-    SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
-    run(RouteParse::Error, RouteParse::Found, c, a, h);
-    TEST_ASSERT_EQUAL_INT(0, fakeCalls[1]);
-    TEST_ASSERT_TRUE(c.shouldFetch("TST1", 0));
-    TEST_ASSERT_FALSE(a.ready(59999));  // Retry-After obeyed
-    TEST_ASSERT_FALSE(run(RouteParse::Found, RouteParse::Found, c, a, h, 1000));  // nothing sent while backing off
-    TEST_ASSERT_EQUAL_INT(0, fakeCalls[0]);
-  }
-  {  // adsbdb miss: exactly one hexdb request, its hit cached with its source
-    RouteCache c;
-    SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
-    run(RouteParse::NotFound, RouteParse::Found, c, a, h);
-    TEST_ASSERT_EQUAL_INT(1, fakeCalls[0]);
-    TEST_ASSERT_EQUAL_INT(1, fakeCalls[1]);
-    TEST_ASSERT_TRUE(c.find("TST1", 0)->fromHexdb);
-    TEST_ASSERT_EQUAL_STRING("MLA", c.find("TST1", 0)->originIata);
-  }
-  {  // double miss: cached as unknown, not retried
-    RouteCache c;
-    SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
-    run(RouteParse::NotFound, RouteParse::NotFound, c, a, h);
-    TEST_ASSERT_NULL(c.find("TST1", 0));
-    TEST_ASSERT_FALSE(c.shouldFetch("TST1", 0));
-  }
-  {  // hexdb error: hexdb backs off; the callsign waits only until hexdb may be asked again
-    RouteCache c;
-    SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
-    run(RouteParse::NotFound, RouteParse::Error, c, a, h);
-    TEST_ASSERT_FALSE(c.shouldFetch("TST1", 119999));  // adsbdb not re-asked every poll
-    TEST_ASSERT_TRUE(c.shouldFetch("TST1", 120000));   // hexdb backoff over: tried again
-    TEST_ASSERT_FALSE(h.ready(119999));
-    run(RouteParse::NotFound, RouteParse::Found, c, a, h, 120000);
-    TEST_ASSERT_EQUAL_INT(1, fakeCalls[1]);
-    TEST_ASSERT_TRUE(c.find("TST1", 120000)->fromHexdb);
-  }
-  {  // adsbdb miss while hexdb is backing off: not a double miss, so not cached for 6 h
-    RouteCache c;
-    SourceGate a(2000, 120000, 1800000), h(2000, 120000, 1800000);
-    h.onAttempt(0);
-    h.onFailure(0, 300000);  // hexdb asked us to wait 5 min
-    run(RouteParse::NotFound, RouteParse::Found, c, a, h, 10000);
-    TEST_ASSERT_EQUAL_INT(1, fakeCalls[0]);
-    TEST_ASSERT_EQUAL_INT(0, fakeCalls[1]);
-    TEST_ASSERT_FALSE(c.shouldFetch("TST1", 299999));
-    TEST_ASSERT_TRUE(c.shouldFetch("TST1", 300000));  // retried once hexdb is ready
-    run(RouteParse::NotFound, RouteParse::Found, c, a, h, 300000);
-    TEST_ASSERT_EQUAL_INT(1, fakeCalls[1]);
-    TEST_ASSERT_EQUAL_STRING("MLA", c.find("TST1", 300000)->originIata);
-  }
-}
-
 void test_copy_utf8_does_not_split_characters() {
   char buf[6];
   copyUtf8(buf, sizeof(buf), "C\xC3\xB4te d'Azur");  // "Côte..."
@@ -796,18 +684,6 @@ void test_screen_destination_for_hero_route() {
                    m.contentKey());  // route text differs on the overview too
 }
 
-void test_route_credit_names_sources_shown() {
-  AppStatus st = statusWithSnapshot(kMixedResponse);
-  RouteInfo adsbdb, hexdb;
-  parseAdsbdbRoute(200, kAdsbdbFound, adsbdb);
-  hexdb = adsbdb;
-  hexdb.fromHexdb = true;
-  st.routes[1] = &hexdb;
-  TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: hexdb.io", buildScreenModel(st).credit.c_str());
-  st.routes[0] = &adsbdb;
-  TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: adsbdb.com, hexdb.io", buildScreenModel(st).credit.c_str());
-}
-
 void test_format_helpers() {
   TEST_ASSERT_EQUAL_STRING("0", formatThousands(0).c_str());
   TEST_ASSERT_EQUAL_STRING("999", formatThousands(999).c_str());
@@ -829,9 +705,6 @@ int main(int, char**) {
   RUN_TEST(test_parser_rejects_bad_payloads);
   RUN_TEST(test_normalise_callsign);
   RUN_TEST(test_adsbdb_route_parsing);
-  RUN_TEST(test_hexdb_route_parsing);
-  RUN_TEST(test_hexdb_only_after_adsbdb_has_no_route);
-  RUN_TEST(test_route_credit_names_sources_shown);
   RUN_TEST(test_copy_utf8_does_not_split_characters);
   RUN_TEST(test_route_cache_hits_and_misses);
   RUN_TEST(test_route_cache_evicts_least_recently_used);
