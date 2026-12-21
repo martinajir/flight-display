@@ -27,6 +27,7 @@ U8G2_FOR_ADAFRUIT_GFX u8g2;
 
 constexpr int kFullRefreshEvery = 20;      // partial refreshes between de-ghosting full refreshes
 int partialSinceFull = kFullRefreshEvery;  // forces a full refresh first
+bool wasOverhead = false;
 
 constexpr int kW = Panel::WIDTH;   // 792
 constexpr int kH = Panel::HEIGHT;  // 272
@@ -384,6 +385,68 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   drawBannerAndFooter(m, 0);
 }
 
+void drawDailyStats(const fd::DailySummary& stats) {
+  epd.fillScreen(GxEPD_WHITE);
+  text(16, 34, "Daily stats", u8g2_font_helvB24_tf);
+  if (stats.date) {
+    char date[20];
+    snprintf(date, sizeof(date), "%04d-%02d-%02d", stats.date / 10000, stats.date / 100 % 100, stats.date % 100);
+    textRight(kW - 16, 32, date, u8g2_font_helvR14_tf);
+  }
+  epd.drawFastHLine(16, 46, kW - 32, GxEPD_BLACK);
+  epd.drawFastHLine(16, kFooterLine, kW - 32, GxEPD_BLACK);
+  text(16, 263, "Sources: adsb.fi / adsb.lol (ODbL)", u8g2_font_helvR10_tf);
+  textRight(kW - 16, 263, "EXIT or knob: overview", u8g2_font_helvR10_tf);
+  if (!stats.date) {
+    textCentered(137, "Waiting for local time", u8g2_font_helvB18_tf);
+    return;
+  }
+
+  text(16, 76, "UNIQUE AIRCRAFT", u8g2_font_helvB12_tf);
+  text(16, 126, std::to_string(stats.unique) + (stats.uniqueLimited ? "+" : ""), u8g2_font_helvB24_tf);
+  const auto drawRank = [](int x, const char* label, const fd::DailyRank* entries) {
+    text(x, 76, label, u8g2_font_helvB12_tf);
+    if (!entries[0].count) text(x, 109, "--", u8g2_font_helvR14_tf);
+    for (int i = 0; i < fd::kDailyRankSize && entries[i].count; ++i) {
+      const int y = 109 + i * 35;
+      text(x, y, entries[i].code, u8g2_font_helvB14_tf, 113);
+      textRight(x + 159, y, std::to_string(entries[i].count), u8g2_font_helvR14_tf);
+    }
+  };
+  drawRank(195, "TOP AIRLINES", stats.airlines);
+  drawRank(392, "TOP AIRCRAFT TYPES", stats.types);
+  if (stats.ranksLimited) text(195, 218, "Rankings limited by storage", u8g2_font_helvR10_tf);
+
+  constexpr int x = 588;
+  text(x, 76, "LOWEST PASS", u8g2_font_helvB12_tf);
+  text(x, 109, stats.lowest.hasAltitude ? std::string(fd::displayIdent(stats.lowest)) + "  " +
+                 fd::formatAltitude(stats.lowest) : "--", u8g2_font_helvB14_tf, kW - x - 16);
+  text(x, 147, "FASTEST PASS", u8g2_font_helvB12_tf);
+  char speed[24];
+  snprintf(speed, sizeof(speed), "%.0f kt", stats.fastest.groundSpeedKt);
+  text(x, 180, stats.fastest.hasGroundSpeed ? std::string(fd::displayIdent(stats.fastest)) + "  " + speed : "--",
+       u8g2_font_helvB14_tf, kW - x - 16);
+}
+
+template <typename Draw>
+void refresh(bool overhead, const Draw& draw) {
+  const bool full = overhead != wasOverhead || partialSinceFull >= kFullRefreshEvery;
+  if (full) {
+    epd.setFullWindow();
+  } else {
+    epd.setPartialWindow(0, 0, epd.width(), epd.height());
+  }
+  const uint32_t t0 = millis();
+  epd.firstPage();
+  do {
+    draw();
+  } while (epd.nextPage());
+  epd.powerOff();
+  wasOverhead = overhead;
+  partialSinceFull = full ? 0 : partialSinceFull + 1;
+  Serial.printf("[epd] %s refresh in %lu ms\n", full ? "full" : "partial", static_cast<unsigned long>(millis() - t0));
+}
+
 }  // namespace
 
 void begin() {
@@ -402,23 +465,11 @@ void begin() {
 }
 
 void render(const fd::ScreenModel& m, bool mapView) {
-  static bool wasOverhead = false;
-  const bool overhead = m.kind == fd::ScreenModel::Kind::Overhead;
-  const bool full = overhead != wasOverhead || partialSinceFull >= kFullRefreshEvery;
-  if (full) {
-    epd.setFullWindow();
-  } else {
-    epd.setPartialWindow(0, 0, epd.width(), epd.height());
-  }
-  const uint32_t t0 = millis();
-  epd.firstPage();
-  do {
-    drawModel(m, mapView);
-  } while (epd.nextPage());
-  epd.powerOff();
-  wasOverhead = overhead;
-  partialSinceFull = full ? 0 : partialSinceFull + 1;
-  Serial.printf("[epd] %s refresh in %lu ms\n", full ? "full" : "partial", static_cast<unsigned long>(millis() - t0));
+  refresh(m.kind == fd::ScreenModel::Kind::Overhead, [&] { drawModel(m, mapView); });
+}
+
+void renderDailyStats(const fd::DailySummary& stats) {
+  refresh(false, [&] { drawDailyStats(stats); });
 }
 
 }  // namespace display

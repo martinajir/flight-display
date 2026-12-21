@@ -68,6 +68,13 @@ void localHHMM(char out[6]) {
   strftime(out, 6, "%H:%M", &lt);
 }
 
+int localDate() {
+  const time_t t = static_cast<time_t>(epochNow());
+  struct tm lt;
+  if (!t || !localtime_r(&t, &lt)) return 0;
+  return (lt.tm_year + 1900) * 10000 + (lt.tm_mon + 1) * 100 + lt.tm_mday;
+}
+
 HttpResult httpsGet(const char* url, const char* apiKey) {
   // Encrypted, but the server certificate is NOT verified (user's choice): anyone able to
   // intercept the connection could impersonate the API. See README "HTTPS".

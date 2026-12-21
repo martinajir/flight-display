@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "fd_daily_stats.h"
 #include "fd_geo.h"
 
 namespace fd {
@@ -71,7 +72,7 @@ bool normaliseCallsign(const char* raw, char* dest, int destSize) {
   return true;
 }
 
-ParseStats extractNearby(JsonVariantConst root, const FilterOptions& opts, NearbyList& out) {
+ParseStats extractNearby(JsonVariantConst root, const FilterOptions& opts, NearbyList& out, DailyStats* daily) {
   out.clear();
   ParseStats stats;
   JsonArrayConst list = root["ac"].as<JsonArrayConst>();
@@ -144,6 +145,7 @@ ParseStats extractNearby(JsonVariantConst root, const FilterOptions& opts, Nearb
     ac.bearingDeg = bearingDeg(opts.homeLat, opts.homeLon, lat, lon);
 
     ++out.totalInRadius;
+    if (daily) daily->observe(ac);
     insertSorted(out, ac);
   }
   return stats;

@@ -5,9 +5,8 @@ Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-pa
 route if known, type/registration, altitude, speed, distance and direction), with a small
 plane icon pointing along its track. Up to six aircraft are listed beside it, nearest
 first, each showing its route (e.g. `LHR → NCE`) once known. Turn the knob to move through
-the list, and click it to show the selected aircraft and its recent flight path on the
-**radar map**. The top **MENU** button jumps back to the nearest aircraft in either view,
-and the bottom **EXIT** button switches between the list and the radar.
+the list. Click the knob or press **EXIT** to cycle through the **overview**, **radar map**,
+and **daily stats**. The top **MENU** button selects the nearest aircraft without changing screens.
 
 ## Hardware
 
@@ -49,7 +48,7 @@ The APIs take a whole number of nautical miles, so the firmware queries
   `adsb.fi: HTTP 503` or `Wi-Fi down`).
 - Wi-Fi reconnects automatically, with backoff. The first retry after a failed connect
   comes after 10 s. The clock syncs over NTP for the `Updated HH:MM` footer, the STALE
-  banner and the optional AirLabs request budget.
+  banner, daily stats rollover and the optional AirLabs request budget.
 - HTTPS traffic is encrypted, but **server certificates are not verified**
   (`WiFiClientSecure::setInsecure()`). This is a deliberate trade-off for simplicity:
   anyone who can intercept the board's traffic, such as a hostile network or router,
@@ -72,15 +71,15 @@ The highlighted row is inverted.
 
 ### Radar map
 
-Turn the knob up or down (GPIO6 / GPIO4) in either view to move the highlight. The overview
+Turn the knob up or down (GPIO6 / GPIO4) in the overview or radar to move the highlight. The overview
 inverts the selected row and scrolls the six visible rows as needed. Selection wraps at the
 ends of the list and follows the aircraft by its ICAO hex across polls. If it disappears,
 the nearest aircraft takes its place.
 
-Click the knob (GPIO5) to open the radar with the current highlight, or click it again to
-return to the overview. **EXIT** (the bottom button, GPIO1) also switches between the two views
-in either direction, keeping the highlight. **MENU** (the top button, GPIO2)
-highlights the nearest aircraft and stays in the current view (list or radar). The display
+Click the knob (GPIO5) or press **EXIT** (the bottom button, GPIO1) to cycle forward:
+overview → radar → daily stats → overview. Both keep the highlight. **MENU** (the top
+button, GPIO2) selects the nearest aircraft without changing screens. On daily stats,
+turning the knob does nothing and **MENU** resets the selection for the next aircraft view. The display
 starts on the overview after a reset. Input caught during a fetch is applied before the next
 redraw. Refreshes are partial except for the periodic full refresh and overhead card transitions.
 
@@ -120,6 +119,20 @@ redraw. Refreshes are partial except for the periodic full refresh and overhead 
   available under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), fetched via
   the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API). The radar footer
   shows "© OpenStreetMap contributors" when the map is drawn.
+
+### Daily stats
+
+Shows the number of unique airborne aircraft seen within the configured radius, by hex ID.
+The top three airline callsign prefixes and three ICAO aircraft types are ranked by unique
+aircraft, using the first known value for each category per hex ID. The lowest and fastest
+passes show the observed altitude and ground speed, with callsign (or registration/hex if
+unavailable).
+
+Stats are collected from the same ADS-B polls on all screens and make no extra requests.
+Counting starts once the clock is set and resets at local midnight using `TZ_INFO`, or on
+reboot. Storage is capped at 4,096 distinct hex IDs, 256 airline prefixes and 512 types.
+If a table fills and an entry cannot be counted, the screen marks the affected rankings as
+limited and, if the hex table overflowed, shows `4096+`. Pass records still update.
 
 ### Overhead alert
 
@@ -227,7 +240,8 @@ again. Press **RESET** after flashing.
 5. Turn the knob to select a different row (`[ui] knob down -> highlight ...` or
    `[ui] knob up -> highlight ...`). Click to see `[ui] knob click -> map view (highlight: ...)`
    and confirm that the same aircraft is circled. After a few polls a dotted path trails
-   behind it. Press **EXIT** for `[ui] exit -> overview view (highlight: ...)`, with the same
+   behind it. Press **EXIT** for `[ui] exit -> stats view (highlight: ...)`, then press it again
+   for `[ui] exit -> overview view (highlight: ...)`, with the same
    row still inverted. Press **MENU**: the log shows `[ui] menu -> nearest: ... (overview view)`
    and the first row is inverted. Click the knob for the radar, turn to another plane, then
    press **MENU** again for `[ui] menu -> nearest: ... (map view)` with the nearest plane
