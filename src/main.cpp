@@ -41,27 +41,37 @@ uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
 // Turning the rotary knob up/down steps to the next/previous view. Each direction is a
 // separate active-low contact that closes briefly per detent. The interrupts latch turns
-// made while a fetch is blocking the loop. A falling edge only counts after its line has
-// been quiet for kDebounceMs (contact bounce), and at most one step is taken per
-// kStepLockoutMs so a single detent switches exactly once.
+// made while a fetch is blocking the loop. Each pin is debounced on its own, so quick turns
+// and direction changes all count: a closure counts once, only after the line has been
+// quiet for kDebounceMs, and the pin re-arms only after it has been seen released. Bounce
+// on press or release therefore never adds a second step.
 enum View { kOverview, kMap, kViewCount };
 const char* const kViewNames[kViewCount] = {"overview", "map"};
 constexpr uint32_t kDebounceMs = 40;
-constexpr uint32_t kStepLockoutMs = 250;
 std::atomic<int> pendingSteps{0};  // +1 per up detent, -1 per down detent
-volatile uint32_t lastUpEdgeMs = 0, lastDownEdgeMs = 0, lastStepMs = 0;
+
+struct KnobPin {
+  uint8_t pin;
+  int step;
+  volatile uint32_t lastEdgeMs;
+  volatile bool armed;
+};
+KnobPin knobUp{ROTARY_UP, +1, 0, true};
+KnobPin knobDown{ROTARY_DOWN, -1, 0, true};
 int view = kOverview;
 
-void IRAM_ATTR onKnobEdge(uint8_t pin, volatile uint32_t& lastEdgeMs, int step) {
+void IRAM_ATTR onKnobEdge(KnobPin& k) {
   const uint32_t now = millis();
-  if (now - lastEdgeMs > kDebounceMs && now - lastStepMs > kStepLockoutMs && digitalRead(pin) == LOW) {
-    pendingSteps += step;
-    lastStepMs = now;
+  if (digitalRead(k.pin) == HIGH) {
+    k.armed = true;
+  } else if (k.armed && now - k.lastEdgeMs > kDebounceMs) {
+    k.armed = false;
+    pendingSteps += k.step;
   }
-  lastEdgeMs = now;
+  k.lastEdgeMs = now;
 }
-void IRAM_ATTR onUpEdge() { onKnobEdge(ROTARY_UP, lastUpEdgeMs, +1); }
-void IRAM_ATTR onDownEdge() { onKnobEdge(ROTARY_DOWN, lastDownEdgeMs, -1); }
+void IRAM_ATTR onUpEdge() { onKnobEdge(knobUp); }
+void IRAM_ATTR onDownEdge() { onKnobEdge(knobDown); }
 
 void fetchAircraft(fd::DataSource src) {
   static fd::NearbyList list;  // ~4 KB: keep it off the loop task's stack
@@ -197,7 +207,8 @@ void loop() {
   const int steps = pendingSteps.exchange(0);
   if (steps != 0) {
     view = ((view + steps) % kViewCount + kViewCount) % kViewCount;
-    Serial.printf("[ui] knob %s -> %s view\n", steps > 0 ? "up" : "down", kViewNames[view]);
+    Serial.printf("[ui] knob %s x%d -> %s view\n", steps > 0 ? "up" : "down", steps > 0 ? steps : -steps,
+                  kViewNames[view]);
     maybeRedraw();  // before any fetch, so the turn feels prompt
   }
   net::maintain();

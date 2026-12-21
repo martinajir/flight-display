@@ -123,10 +123,10 @@ again. Press **RESET** after flashing.
 4. The panel shows the closest aircraft on the left and the others on the right. The
    footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
    nearby it shows **Clear skies**.
-5. Turn the rotary knob one step. The log shows `[ui] knob up -> map view` (or `knob down`)
+5. Turn the rotary knob one step. The log shows `[ui] knob up x1 -> map view` (or `knob down x1`)
    and the panel switches to the radar. Check that the aircraft sit in the right direction
    from you (north up, east to the right) and that each plane points the way it is flying.
-   Turn one more step for `[ui] knob ... -> overview view`.
+   Turn one more step for `[ui] knob ... x1 -> overview view`.
 6. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
    appears over the last data. If adsb.fi fails while the network is up, the log shows
    `adsb.lol` fetches, at most once per 216 s by default.
@@ -138,9 +138,10 @@ again. Press **RESET** after flashing.
   reach the server, so check internet access.
 - `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): the TLS
   handshake failed. This is often a captive portal or a network that blocks the site.
-- Turning the knob does nothing: check whether the log shows `[ui] knob ...`. If one step
-  switches twice, raise `kStepLockoutMs` (250 ms) in `src/main.cpp`; if quick steps are
-  missed, lower it. `kDebounceMs` (40 ms) filters contact bounce.
+- Turning the knob does nothing: check whether the log shows `[ui] knob ...`. Each detent
+  should log one step (`x1`); turns made during a fetch are combined into one line (`x2`, ...),
+  and an up and a down that cancel out log nothing. If one detent logs two steps, or quick
+  detents are missed, adjust `kDebounceMs` (40 ms) in `src/main.cpp`.
 - Some ghosting of the previous view after switching is normal with partial refresh; the
   periodic full refresh clears it.
 - `[E][WiFiClient.cpp:...] setSocketOption(): fail on 0, errno: 9` is a harmless log line
