@@ -1,8 +1,10 @@
 #include "fd_screen_model.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "fd_geo.h"
 
@@ -82,10 +84,13 @@ std::string ScreenModel::contentKey(bool mapView) const {
   }
   for (int i = 0; i < rowCount; ++i) {
     add(rows[i].ident);
+    add(rows[i].origin);
+    add(rows[i].dest);
     add(rows[i].type);
     add(rows[i].alt);
     add(rows[i].dist);
   }
+  if (rowCount > 0) k += static_cast<char>('0' + highlightedRow);
   if (mapView) {
     k += 'M';
     k += std::to_string(highlight);
@@ -98,6 +103,10 @@ std::string ScreenModel::contentKey(bool mapView) const {
     }
     k += 'T';
     for (int i = 0; i < trailCount; ++i) addPos(trail[i].distanceKm, trail[i].bearingDeg, "");
+    if (hasDestination) {
+      k += 'D';
+      addPos(std::min(destDistanceKm, static_cast<float>(radiusKm * 2)), destBearingDeg, "");
+    }
   }
   return k;
 }
@@ -106,6 +115,30 @@ const Aircraft* heroAircraft(const AppStatus& st) {
   const NearbyList& list = st.snapshot;
   if (list.count == 0) return nullptr;
   return &list.items[st.highlighted >= 0 && st.highlighted < list.count ? st.highlighted : 0];
+}
+
+void replaceSnapshot(AppStatus& st, const NearbyList& list) {
+  const Aircraft* previous = heroAircraft(st);
+  st.highlighted = 0;
+  if (previous && previous->hex[0]) {
+    for (int i = 0; i < list.count; ++i) {
+      if (std::strcmp(previous->hex, list.items[i].hex) == 0) {
+        st.highlighted = i;
+        break;
+      }
+    }
+  }
+  st.snapshot = list;
+}
+
+int firstListed(const AppStatus& st) {
+  const int hero = st.highlighted >= 0 && st.highlighted < st.snapshot.count ? st.highlighted : 0;
+  return std::max(0, hero - kMaxListed + 1);
+}
+
+void stepHighlight(AppStatus& st, int steps) {
+  const int count = st.snapshot.count;
+  if (count > 0) st.highlighted = (st.highlighted + steps % count + count) % count;
 }
 
 ScreenModel buildScreenModel(const AppStatus& st) {
@@ -169,13 +202,17 @@ ScreenModel buildScreenModel(const AppStatus& st) {
   const Aircraft& hero = *heroAircraft(st);
   m.highlight = static_cast<int>(&hero - list.items);
   m.heroIdent = displayIdent(hero);
-  if (st.heroRoute) {
-    m.heroAirline = st.heroRoute->airline;
-    m.originCode = st.heroRoute->originIata;
-    m.originCity = st.heroRoute->originCity;
-    m.destCode = st.heroRoute->destIata;
-    m.destCity = st.heroRoute->destCity;
-    m.credit += " | Routes: adsbdb.com";
+  if (const RouteInfo* route = st.routes[m.highlight]) {
+    m.heroAirline = route->airline;
+    m.originCode = route->originIata;
+    m.originCity = route->originCity;
+    m.destCode = route->destIata;
+    m.destCity = route->destCity;
+    if (route->hasDestPos) {
+      m.hasDestination = true;
+      m.destBearingDeg = static_cast<float>(bearingDeg(hero.lat, hero.lon, route->destLat, route->destLon));
+      m.destDistanceKm = static_cast<float>(distanceKm(hero.lat, hero.lon, route->destLat, route->destLon));
+    }
   }
   std::string aircraft = hero.typeCode;
   if (hero.registration[0] && std::string(hero.registration) != m.heroIdent) {
@@ -206,15 +243,23 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     std::snprintf(header, sizeof(header), "%d aircraft within %s", list.totalInRadius, radius.c_str());
   }
   m.listHeader = header;
-  for (int i = 0; i < list.count && m.rowCount < kMaxListed - 1; ++i) {
-    if (i == m.highlight) continue;
+  const int first = firstListed(st);
+  m.highlightedRow = m.highlight - first;
+  bool anyRoute = false;
+  for (int i = first; i < list.count && m.rowCount < kMaxListed; ++i) {
     const Aircraft& ac = list.items[i];
     ScreenRow& r = m.rows[m.rowCount++];
     r.ident = displayIdent(ac);
+    if (const RouteInfo* route = st.routes[i]) {
+      r.origin = route->originIata;
+      r.dest = route->destIata;
+      anyRoute = true;
+    }
     r.type = ac.typeCode[0] ? ac.typeCode : kUnknown;
     r.alt = formatAltitude(ac);
     r.dist = formatDistanceKm(ac.distanceKm);
   }
+  if (anyRoute) m.credit += " | Routes: adsbdb.com";
   m.radiusKm = st.radiusKm;
   for (int i = 0; i < list.count; ++i) {
     MapBlip& b = m.blips[m.blipCount++];

@@ -24,20 +24,21 @@ struct AppStatus {
   double radiusKm = 15.0;
   // The aircraft shown in detail ("hero"): an index into snapshot, 0 = nearest.
   int highlighted = 0;
-  const RouteInfo* heroRoute = nullptr;  // route for the hero, if known
-  const Trail* heroTrail = nullptr;      // recent positions of the hero, if tracked
-  char lastSeenCallsign[9] = "";         // most recent hero, for the empty-sky screen
+  const RouteInfo* routes[kMaxAircraft] = {};  // per snapshot item, if known (listed rows only)
+  const Trail* heroTrail = nullptr;            // recent positions of the hero, if tracked
+  char lastSeenCallsign[9] = "";               // most recent hero, for the empty-sky screen
   char lastSeenTime[6] = "";
 };
 
 struct ScreenRow {
-  std::string ident;  // callsign, else registration, else hex
+  std::string ident;         // callsign, else registration, else hex (shown if no route)
+  std::string origin, dest;  // IATA codes, empty if the route is unknown
   std::string type;
   std::string alt;
   std::string dist;
 };
 
-// One aircraft on the radar map, nearest first (index 0 is the hero).
+// One aircraft on the radar map, nearest first.
 struct MapBlip {
   float distanceKm = 0;
   float bearingDeg = 0;
@@ -60,10 +61,11 @@ struct ScreenModel {
   std::string heroAircraft;  // "A320  G-EUYM"
   std::string heroAlt, heroSpeed, heroDist, heroDir;
 
-  // Flights: side list (up to kMaxListed - 1 rows)
+  // Flights: side list (a window into the distance-ordered snapshot)
   std::string listHeader;
-  ScreenRow rows[kMaxListed - 1];
+  ScreenRow rows[kMaxListed];
   int rowCount = 0;
+  int highlightedRow = 0;
 
   // Flights: every aircraft kept in the snapshot (radar map; blips[highlight] is the hero)
   double radiusKm = 15.0;
@@ -72,7 +74,10 @@ struct ScreenModel {
   int highlight = 0;
   PolarPoint trail[kTrailPoints];  // hero's recent positions, oldest first
   int trailCount = 0;
-
+  // Hero's destination (destCode) seen from the hero, if its position is known.
+  bool hasDestination = false;
+  float destBearingDeg = 0;
+  float destDistanceKm = 0;
   // Status + footer
   std::string banner;      // non-empty when data is stale or unavailable
   std::string credit;      // data attribution actually used for what is shown
@@ -85,6 +90,10 @@ struct ScreenModel {
 
 // The hero (AppStatus::highlighted, falling back to the nearest), or nullptr if none.
 const Aircraft* heroAircraft(const AppStatus& st);
+// Snapshot index of the first overview row; the list shows up to kMaxListed from here.
+int firstListed(const AppStatus& st);
+void replaceSnapshot(AppStatus& st, const NearbyList& list);
+void stepHighlight(AppStatus& st, int steps);
 
 ScreenModel buildScreenModel(const AppStatus& st);
 

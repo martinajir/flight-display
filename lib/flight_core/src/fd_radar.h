@@ -12,6 +12,11 @@ struct Offset {
 // Positions beyond the radius are clamped onto the outer ring.
 Offset radarOffset(double distanceKm, double bearingDeg, double radiusKm, int radiusPx);
 
+// Where to draw a destination seen from the aircraft at `from` (an offset inside the radar):
+// at the destination itself if it lies within the radar, else where the line from the
+// aircraft along bearingDeg leaves the outer ring.
+Offset destinationMarker(Offset from, double bearingDeg, double distanceKm, double radiusKm, int radiusPx);
+
 // Rotates a point (x right, y down) clockwise by deg, as a compass heading would.
 Offset rotateClockwise(float x, float y, float deg);
 

@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "fd_geo.h"
+
 namespace fd {
 
 void copyUtf8(char* dest, int destSize, const char* src) {
@@ -47,6 +49,11 @@ RouteParse interpretAdsbdbRoute(int httpStatus, JsonVariantConst root, RouteInfo
   copyUtf8(out.originCity, sizeof(out.originCity), origin["municipality"] | "");
   airportCode(dest, out.destIata, sizeof(out.destIata));
   copyUtf8(out.destCity, sizeof(out.destCity), dest["municipality"] | "");
+  if (dest["latitude"].is<double>() && dest["longitude"].is<double>()) {
+    out.destLat = dest["latitude"];
+    out.destLon = dest["longitude"];
+    out.hasDestPos = isValidLatLon(out.destLat, out.destLon);
+  }
   if (!out.originIata[0] || !out.destIata[0]) return RouteParse::NotFound;
   return RouteParse::Found;
 }

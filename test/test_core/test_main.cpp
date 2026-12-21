@@ -197,7 +197,9 @@ void test_adsbdb_route_parsing() {
   TEST_ASSERT_EQUAL_STRING("London", r.originCity);
   TEST_ASSERT_EQUAL_STRING("NCE", r.destIata);
   TEST_ASSERT_EQUAL_STRING("Nice", r.destCity);
-
+  TEST_ASSERT_TRUE(r.hasDestPos);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 43.6584, r.destLat);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 7.21587, r.destLon);
   TEST_ASSERT_EQUAL(RouteParse::NotFound, parseAdsbdbRoute(404, R"({"response":"unknown callsign"})", r));
   TEST_ASSERT_EQUAL(RouteParse::Error, parseAdsbdbRoute(429, "", r));
   TEST_ASSERT_EQUAL(RouteParse::Error, parseAdsbdbRoute(503, "oops", r));
@@ -364,7 +366,7 @@ void test_screen_flights_with_route() {
   AppStatus st = statusWithSnapshot(kMixedResponse);
   RouteInfo r;
   parseAdsbdbRoute(200, kAdsbdbFound, r);
-  st.heroRoute = &r;
+  st.routes[0] = &r;
   ScreenModel m = buildScreenModel(st);
   TEST_ASSERT_EQUAL(ScreenModel::Kind::Flights, m.kind);
   TEST_ASSERT_FALSE(m.stale);
@@ -379,9 +381,9 @@ void test_screen_flights_with_route() {
   TEST_ASSERT_EQUAL_STRING("1.1 km", m.heroDist.c_str());
   TEST_ASSERT_EQUAL_STRING("N 0\xC2\xB0", m.heroDir.c_str());
   TEST_ASSERT_EQUAL_STRING("7 aircraft within 15 km", m.listHeader.c_str());
-  TEST_ASSERT_EQUAL_INT(5, m.rowCount);  // 7 in radius, overview lists hero + 5
-  TEST_ASSERT_EQUAL_STRING("G-HELI", m.rows[0].ident.c_str());  // no callsign -> registration
-  TEST_ASSERT_EQUAL_STRING("--", m.rows[0].alt.c_str());
+  TEST_ASSERT_EQUAL_INT(6, m.rowCount);  // 7 in radius, 6 visible
+  TEST_ASSERT_EQUAL_STRING("G-HELI", m.rows[1].ident.c_str());  // no callsign -> registration
+  TEST_ASSERT_EQUAL_STRING("--", m.rows[1].alt.c_str());
   TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: adsbdb.com", m.credit.c_str());
   TEST_ASSERT_EQUAL_STRING("Updated 14:32", m.updated.c_str());
 
@@ -574,11 +576,112 @@ void test_screen_highlight_and_trail() {
   m = buildScreenModel(st);
   TEST_ASSERT_EQUAL_INT(1, m.highlight);
   TEST_ASSERT_EQUAL_STRING("G-HELI", m.heroIdent.c_str());
-  TEST_ASSERT_EQUAL_STRING("PIA758", m.rows[0].ident.c_str());  // the list skips the hero
-  TEST_ASSERT_EQUAL_INT(5, m.rowCount);
+  TEST_ASSERT_EQUAL_INT(1, m.highlightedRow);
+  TEST_ASSERT_EQUAL_STRING("PIA758", m.rows[0].ident.c_str());  // nearest stays first
+  TEST_ASSERT_EQUAL_STRING("G-HELI", m.rows[m.highlightedRow].ident.c_str());
 
   st.highlighted = 99;  // out of range: back to the nearest
   TEST_ASSERT_EQUAL_STRING("PIA758", buildScreenModel(st).heroIdent.c_str());
+}
+
+void test_selection_follows_hex_until_aircraft_leaves() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  stepHighlight(st, 1);
+  NearbyList next = st.snapshot;
+  // The chosen aircraft now has a callsign and is the farthest away.
+  for (int i = 1; i < next.count - 1; ++i) next.items[i] = st.snapshot.items[i + 1];
+  next.items[next.count - 1] = st.snapshot.items[1];
+  std::strcpy(next.items[next.count - 1].callsign, "NEW123");
+  replaceSnapshot(st, next);
+  TEST_ASSERT_EQUAL_STRING("aaa002", heroAircraft(st)->hex);
+  const ScreenModel m = buildScreenModel(st);
+  TEST_ASSERT_EQUAL_INT(next.count - 1, m.highlight);
+  TEST_ASSERT_EQUAL_INT(6, m.rowCount);
+  TEST_ASSERT_EQUAL_STRING("NEW123", m.rows[m.highlightedRow].ident.c_str());
+
+  --next.count;
+  replaceSnapshot(st, next);
+  TEST_ASSERT_EQUAL_STRING("aaa001", heroAircraft(st)->hex);
+  next.clear();
+  replaceSnapshot(st, next);
+  stepHighlight(st, -1);
+  TEST_ASSERT_NULL(heroAircraft(st));
+}
+
+void test_knob_steps_wrap_and_change_the_overview_key() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  st.snapshot.items[1] = st.snapshot.items[0];  // identical rendered details
+  const std::string before = buildScreenModel(st).contentKey();
+  stepHighlight(st, st.snapshot.count + 1);
+  TEST_ASSERT_EQUAL_INT(1, buildScreenModel(st).highlightedRow);
+  TEST_ASSERT_TRUE(before != buildScreenModel(st).contentKey());
+  stepHighlight(st, -2);
+  TEST_ASSERT_EQUAL_INT(st.snapshot.count - 1, buildScreenModel(st).highlight);
+  stepHighlight(st, 1);
+  TEST_ASSERT_TRUE(before == buildScreenModel(st).contentKey());
+}
+
+void test_list_rows_show_routes_with_ident_fallback() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  RouteInfo r;
+  parseAdsbdbRoute(200, kAdsbdbFound, r);
+  st.routes[1] = &r;
+  ScreenModel m = buildScreenModel(st);
+  TEST_ASSERT_EQUAL_STRING("LHR", m.rows[1].origin.c_str());
+  TEST_ASSERT_EQUAL_STRING("NCE", m.rows[1].dest.c_str());
+  TEST_ASSERT_EQUAL_STRING("EC35", m.rows[1].type.c_str());  // details kept beside the route
+  TEST_ASSERT_EQUAL_STRING("", m.rows[0].origin.c_str());     // unknown: falls back to the ident
+  TEST_ASSERT_EQUAL_STRING("PIA758", m.rows[0].ident.c_str());
+  TEST_ASSERT_EQUAL_STRING("", m.originCode.c_str());         // the hero's own route is separate
+  TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: adsbdb.com", m.credit.c_str());
+  const std::string withRoute = m.contentKey();
+  st.routes[1] = nullptr;
+  TEST_ASSERT_TRUE(withRoute != buildScreenModel(st).contentKey());
+
+  // The list window follows the highlight past the sixth row.
+  st.highlighted = 6;
+  TEST_ASSERT_EQUAL_INT(1, firstListed(st));
+  st.highlighted = 99;
+  TEST_ASSERT_EQUAL_INT(0, firstListed(st));
+}
+
+void test_destination_marker_on_radar_or_ring() {
+  // Far destination due east of a plane at the centre: on the ring.
+  Offset o = destinationMarker({0, 0}, 90, 800, 15, 100);
+  TEST_ASSERT_EQUAL_INT(100, o.dx);
+  TEST_ASSERT_EQUAL_INT(0, o.dy);
+  // From a plane north of centre, the eastward line meets the ring at x = sqrt(100^2 - 50^2).
+  o = destinationMarker({0, -50}, 90, 800, 15, 100);
+  TEST_ASSERT_EQUAL_INT(87, o.dx);
+  TEST_ASSERT_EQUAL_INT(-50, o.dy);
+  // An airport inside the radius is drawn at its own position (5 km north of the plane).
+  o = destinationMarker({0, 0}, 0, 5, 15, 100);
+  TEST_ASSERT_EQUAL_INT(0, o.dx);
+  TEST_ASSERT_EQUAL_INT(-33, o.dy);
+  // A plane on the ring heading outwards stays on the ring.
+  o = destinationMarker({0, -100}, 0, 800, 15, 100);
+  TEST_ASSERT_EQUAL_INT(0, o.dx);
+  TEST_ASSERT_EQUAL_INT(-100, o.dy);
+}
+
+void test_screen_destination_for_hero_route() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  ScreenModel m = buildScreenModel(st);
+  TEST_ASSERT_FALSE(m.hasDestination);  // route unknown: nothing to draw
+  const std::string without = m.contentKey(true);
+
+  RouteInfo r;
+  parseAdsbdbRoute(200, kAdsbdbFound, r);
+  st.routes[0] = &r;
+  m = buildScreenModel(st);
+  TEST_ASSERT_TRUE(m.hasDestination);
+  const Aircraft& hero = st.snapshot.items[0];
+  TEST_ASSERT_FLOAT_WITHIN(0.01, bearingDeg(hero.lat, hero.lon, 43.6584, 7.21587), m.destBearingDeg);
+  TEST_ASSERT_FLOAT_WITHIN(1, 144, m.destBearingDeg);  // Nice is SE of London
+  TEST_ASSERT_FLOAT_WITHIN(30, 1030, m.destDistanceKm);
+  TEST_ASSERT_TRUE(without != m.contentKey(true));
+  TEST_ASSERT_TRUE(buildScreenModel(statusWithSnapshot(kMixedResponse)).contentKey() !=
+                   m.contentKey());  // route text differs on the overview too
 }
 
 void test_format_helpers() {
@@ -622,6 +725,11 @@ int main(int, char**) {
   RUN_TEST(test_trail_keeps_recent_positions_oldest_first);
   RUN_TEST(test_trail_expires_and_reuses_slots);
   RUN_TEST(test_screen_highlight_and_trail);
+  RUN_TEST(test_selection_follows_hex_until_aircraft_leaves);
+  RUN_TEST(test_knob_steps_wrap_and_change_the_overview_key);
+  RUN_TEST(test_list_rows_show_routes_with_ident_fallback);
+  RUN_TEST(test_destination_marker_on_radar_or_ring);
+  RUN_TEST(test_screen_destination_for_hero_route);
   RUN_TEST(test_format_helpers);
   return UNITY_END();
 }

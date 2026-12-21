@@ -12,10 +12,8 @@
 #define EPD_SCK 12
 #define EPD_MOSI 11
 
-// MENU, the bottom button (active-low, INPUT_PULLUP), toggles overview / radar map.
+// Active-low contacts (INPUT_PULLUP). GPIO1 is not an S3 strapping pin (those are 0, 3, 45, 46).
 #define BTN_MENU 2
-
-// Unused by this firmware, listed for reference.
 #define BTN_EXIT 1
 #define ROTARY_UP 6
 #define ROTARY_DOWN 4
