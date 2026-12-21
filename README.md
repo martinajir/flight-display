@@ -4,7 +4,7 @@ Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-pa
 (792×272, black/white). The closest aircraft gets a detailed panel (callsign, airline and
 route if known, type/registration, altitude, speed, distance and direction), with a small
 plane icon pointing along its track. Up to five more are listed beside it, nearest first.
-Press the rotary knob to switch to a **radar map** of every aircraft within the radius.
+Turn the rotary knob to switch to a **radar map** of every aircraft within the radius.
 
 ## Hardware
 
@@ -55,8 +55,9 @@ The APIs take a whole number of nautical miles, so the firmware queries
 
 ### Radar map
 
-Press the rotary knob (CLICK, GPIO5) to switch between the overview and the radar map; press
-again to go back. The display redraws within a moment of the press, using a partial refresh
+Turn the rotary knob one step up (GPIO6) for the next view or down (GPIO4) for the previous
+one. With two views, either direction switches between the overview and the radar map; pressing
+the knob does nothing. The display redraws within a moment of the turn, using a partial refresh
 (the full refresh every 20 updates still applies). It always starts on the overview after a
 reset.
 
@@ -73,7 +74,7 @@ reset.
 - The map uses only the data already fetched. It has no map tiles and makes no extra web
   requests.
 
-Out of scope: other buttons and rotary turning, battery/deep sleep, aircraft silhouettes, OTA.
+Out of scope: the other buttons and the knob click, battery/deep sleep, aircraft silhouettes, OTA.
 
 ## Setup (Windows)
 
@@ -122,10 +123,10 @@ again. Press **RESET** after flashing.
 4. The panel shows the closest aircraft on the left and the others on the right. The
    footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
    nearby it shows **Clear skies**.
-5. Press the rotary knob. The log shows `[ui] map view` and the panel switches to the
-   radar. Check that the aircraft sit in the right direction from you (north up, east to
-   the right) and that each plane points the way it is flying. Press again for
-   `[ui] overview view`.
+5. Turn the rotary knob one step. The log shows `[ui] knob up -> map view` (or `knob down`)
+   and the panel switches to the radar. Check that the aircraft sit in the right direction
+   from you (north up, east to the right) and that each plane points the way it is flying.
+   Turn one more step for `[ui] knob ... -> overview view`.
 6. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
    appears over the last data. If adsb.fi fails while the network is up, the log shows
    `adsb.lol` fetches, at most once per 216 s by default.
@@ -137,8 +138,9 @@ again. Press **RESET** after flashing.
   reach the server, so check internet access.
 - `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): the TLS
   handshake failed. This is often a captive portal or a network that blocks the site.
-- Knob press does nothing: check whether the log shows `[ui] ... view`. If one press toggles
-  twice, or not at all, the switch bounces more than the 40 ms debounce in `src/main.cpp` allows.
+- Turning the knob does nothing: check whether the log shows `[ui] knob ...`. If one step
+  switches twice, raise `kStepLockoutMs` (250 ms) in `src/main.cpp`; if quick steps are
+  missed, lower it. `kDebounceMs` (40 ms) filters contact bounce.
 - Some ghosting of the previous view after switching is normal with partial refresh; the
   periodic full refresh clears it.
 - `[E][WiFiClient.cpp:...] setSocketOption(): fail on 0, errno: 9` is a harmless log line

@@ -12,9 +12,11 @@
 #define EPD_SCK 12
 #define EPD_MOSI 11
 
+// Rotary knob: turning up/down (active-low, INPUT_PULLUP) switches views.
+#define ROTARY_UP 6
+#define ROTARY_DOWN 4
+
 // Unused by this firmware, listed for reference.
 #define BTN_MENU 2
 #define BTN_EXIT 1
-#define ROTARY_UP 6
-#define ROTARY_DOWN 4
 #define ROTARY_CLICK 5

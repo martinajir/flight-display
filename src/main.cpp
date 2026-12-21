@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include <atomic>
 #include <string>
 
 #include "config.h"
@@ -38,19 +39,29 @@ uint64_t lastDrawMs = 0;
 
 uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
-// Rotary knob click toggles overview <-> radar map. The interrupt latches presses made
-// while a fetch is blocking the loop. A falling edge only counts after the line has been
-// quiet for kDebounceMs, so contact bounce on press and release is ignored.
+// Turning the rotary knob up/down steps to the next/previous view. Each direction is a
+// separate active-low contact that closes briefly per detent. The interrupts latch turns
+// made while a fetch is blocking the loop. A falling edge only counts after its line has
+// been quiet for kDebounceMs (contact bounce), and at most one step is taken per
+// kStepLockoutMs so a single detent switches exactly once.
+enum View { kOverview, kMap, kViewCount };
+const char* const kViewNames[kViewCount] = {"overview", "map"};
 constexpr uint32_t kDebounceMs = 40;
-volatile bool clickPending = false;
-volatile uint32_t lastClickEdgeMs = 0;
-bool mapView = false;
+constexpr uint32_t kStepLockoutMs = 250;
+std::atomic<int> pendingSteps{0};  // +1 per up detent, -1 per down detent
+volatile uint32_t lastUpEdgeMs = 0, lastDownEdgeMs = 0, lastStepMs = 0;
+int view = kOverview;
 
-void IRAM_ATTR onClickEdge() {
+void IRAM_ATTR onKnobEdge(uint8_t pin, volatile uint32_t& lastEdgeMs, int step) {
   const uint32_t now = millis();
-  if (now - lastClickEdgeMs > kDebounceMs && digitalRead(ROTARY_CLICK) == LOW) clickPending = true;
-  lastClickEdgeMs = now;
+  if (now - lastEdgeMs > kDebounceMs && now - lastStepMs > kStepLockoutMs && digitalRead(pin) == LOW) {
+    pendingSteps += step;
+    lastStepMs = now;
+  }
+  lastEdgeMs = now;
 }
+void IRAM_ATTR onUpEdge() { onKnobEdge(ROTARY_UP, lastUpEdgeMs, +1); }
+void IRAM_ATTR onDownEdge() { onKnobEdge(ROTARY_DOWN, lastDownEdgeMs, -1); }
 
 void fetchAircraft(fd::DataSource src) {
   static fd::NearbyList list;  // ~4 KB: keep it off the loop task's stack
@@ -143,6 +154,7 @@ void maybeRedraw() {
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
   const fd::ScreenModel model = fd::buildScreenModel(status);
+  const bool mapView = view == kMap;
   std::string key = model.contentKey(mapView);
   if (key == lastDrawnKey && lastDrawMs != 0 && now - lastDrawMs < kMinRedrawMs) return;
   display::render(model, mapView);
@@ -171,8 +183,10 @@ void setup() {
                 static_cast<double>(RADIUS_KM), nm, static_cast<unsigned>(POLL_INTERVAL_S),
                 static_cast<unsigned long>(planner.fallbackMinIntervalMs() / 1000));
 
-  pinMode(ROTARY_CLICK, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(ROTARY_CLICK), onClickEdge, CHANGE);
+  pinMode(ROTARY_UP, INPUT_PULLUP);
+  pinMode(ROTARY_DOWN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(ROTARY_UP), onUpEdge, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(ROTARY_DOWN), onDownEdge, CHANGE);
 
   display::begin();
   maybeRedraw();
@@ -180,11 +194,11 @@ void setup() {
 }
 
 void loop() {
-  if (clickPending) {
-    clickPending = false;
-    mapView = !mapView;
-    Serial.printf("[ui] %s view\n", mapView ? "map" : "overview");
-    maybeRedraw();  // before any fetch, so the press feels prompt
+  const int steps = pendingSteps.exchange(0);
+  if (steps != 0) {
+    view = ((view + steps) % kViewCount + kViewCount) % kViewCount;
+    Serial.printf("[ui] knob %s -> %s view\n", steps > 0 ? "up" : "down", kViewNames[view]);
+    maybeRedraw();  // before any fetch, so the turn feels prompt
   }
   net::maintain();
   if (net::wifiConnected()) {
@@ -195,5 +209,5 @@ void loop() {
     }
   }
   maybeRedraw();
-  for (int i = 0; i < 25 && !clickPending; ++i) delay(10);
+  for (int i = 0; i < 25 && pendingSteps == 0; ++i) delay(10);
 }
