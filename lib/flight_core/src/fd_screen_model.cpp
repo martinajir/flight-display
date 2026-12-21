@@ -88,13 +88,16 @@ std::string ScreenModel::contentKey(bool mapView) const {
   }
   if (mapView) {
     k += 'M';
-    k += std::to_string(highlight) + "/" + std::to_string(trailCount);
-    // Roughly one-pixel resolution on the radar.
+    k += std::to_string(highlight);
+    // Roughly one-pixel resolution on the radar, for the planes and the hero's trail.
+    auto addPos = [&](float distKm, float bearingDeg, const std::string& extra) {
+      add(std::to_string(std::lround(distKm / radiusKm * 100)) + "/" + std::to_string(std::lround(bearingDeg)) + extra);
+    };
     for (int i = 0; i < blipCount; ++i) {
-      const MapBlip& b = blips[i];
-      add(std::to_string(std::lround(b.distanceKm / radiusKm * 100)) + "/" + std::to_string(std::lround(b.bearingDeg)) +
-          "/" + std::to_string(b.trackDeg));
+      addPos(blips[i].distanceKm, blips[i].bearingDeg, "/" + std::to_string(blips[i].trackDeg));
     }
+    k += 'T';
+    for (int i = 0; i < trailCount; ++i) addPos(trail[i].distanceKm, trail[i].bearingDeg, "");
   }
   return k;
 }

@@ -400,6 +400,14 @@ void test_screen_map_positions_only_matter_in_map_view() {
   TEST_ASSERT_TRUE(a.contentKey() == b.contentKey());
   TEST_ASSERT_FALSE(a.contentKey(true) == b.contentKey(true));
   TEST_ASSERT_FALSE(a.contentKey() == a.contentKey(true));
+
+  // A full trail that shifts by one point (same count, hero unmoved) still redraws the map.
+  a.trailCount = kTrailPoints;
+  for (int i = 0; i < kTrailPoints; ++i) a.trail[i] = PolarPoint{static_cast<float>(i + 1), 90};
+  b = a;
+  for (int i = 0; i < kTrailPoints; ++i) b.trail[i].distanceKm += 1;
+  TEST_ASSERT_TRUE(a.contentKey() == b.contentKey());
+  TEST_ASSERT_FALSE(a.contentKey(true) == b.contentKey(true));
 }
 
 void test_screen_credit_follows_actual_source_and_route_absence() {
