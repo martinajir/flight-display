@@ -10,6 +10,7 @@
 #include "fd_scheduler.h"
 #include "fd_screen_model.h"
 #include "net.h"
+#include "pins.h"
 
 static_assert(HOME_LAT >= -90.0 && HOME_LAT <= 90.0, "HOME_LAT out of range");
 static_assert(HOME_LON >= -180.0 && HOME_LON <= 180.0, "HOME_LON out of range");
@@ -34,8 +35,22 @@ uint64_t lastDrawMs = 0;
 
 uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
+// Rotary knob click toggles overview <-> radar map. The interrupt latches presses made
+// while a fetch is blocking the loop. A falling edge only counts after the line has been
+// quiet for kDebounceMs, so contact bounce on press and release is ignored.
+constexpr uint32_t kDebounceMs = 40;
+volatile bool clickPending = false;
+volatile uint32_t lastClickEdgeMs = 0;
+bool mapView = false;
+
+void IRAM_ATTR onClickEdge() {
+  const uint32_t now = millis();
+  if (now - lastClickEdgeMs > kDebounceMs && digitalRead(ROTARY_CLICK) == LOW) clickPending = true;
+  lastClickEdgeMs = now;
+}
+
 void fetchAircraft(fd::DataSource src) {
-  fd::NearbyList list;
+  static fd::NearbyList list;  // ~3.5 KB: keep it off the loop task's stack
   fd::ParseStats stats;
   planner.onAttempt(src, nowMs());
   const bool isFi = src == fd::DataSource::AdsbFi;
@@ -76,7 +91,7 @@ void fetchAircraft(fd::DataSource src) {
   Serial.printf("[fetch] %s: %d raw, %d in %.1f km (ground %d, no-pos %d, stale %d, outside %d)\n",
                 fd::sourceName(src), stats.raw, list.totalInRadius, filterOpts.radiusKm, stats.rejectedGround,
                 stats.rejectedNoPosition, stats.rejectedStale, stats.rejectedOutside);
-  for (int i = 0; i < list.count; ++i) {
+  for (int i = 0; i < list.count && i < fd::kMaxListed; ++i) {
     const fd::Aircraft& a = list.items[i];
     Serial.printf("  %d. %-8s %-4s %-8s %6ld ft %5.1f km %s\n", i + 1, fd::displayIdent(a), a.typeCode,
                   a.registration, a.hasAltitude ? static_cast<long>(a.altitudeFt) : -1L, a.distanceKm,
@@ -125,9 +140,9 @@ void maybeRedraw() {
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
   const fd::ScreenModel model = fd::buildScreenModel(status);
-  std::string key = model.contentKey();
+  std::string key = model.contentKey(mapView);
   if (key == lastDrawnKey && lastDrawMs != 0 && now - lastDrawMs < kMinRedrawMs) return;
-  display::render(model);
+  display::render(model, mapView);
   lastDrawnKey = std::move(key);
   lastDrawMs = now;
 }
@@ -153,12 +168,21 @@ void setup() {
                 static_cast<double>(RADIUS_KM), nm, static_cast<unsigned>(POLL_INTERVAL_S),
                 static_cast<unsigned long>(planner.fallbackMinIntervalMs() / 1000));
 
+  pinMode(ROTARY_CLICK, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(ROTARY_CLICK), onClickEdge, CHANGE);
+
   display::begin();
   maybeRedraw();
   net::begin();
 }
 
 void loop() {
+  if (clickPending) {
+    clickPending = false;
+    mapView = !mapView;
+    Serial.printf("[ui] %s view\n", mapView ? "map" : "overview");
+    maybeRedraw();  // before any fetch, so the press feels prompt
+  }
   net::maintain();
   if (net::wifiConnected()) {
     const fd::DataSource src = planner.next(nowMs());
@@ -168,5 +192,5 @@ void loop() {
     }
   }
   maybeRedraw();
-  delay(250);
+  for (int i = 0; i < 25 && !clickPending; ++i) delay(10);
 }

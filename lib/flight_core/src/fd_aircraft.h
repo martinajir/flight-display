@@ -4,7 +4,8 @@
 
 namespace fd {
 
-constexpr int kMaxAircraft = 6;  // 1 hero + up to 5 in the side list
+constexpr int kMaxAircraft = 40;  // kept per snapshot, nearest first (all drawn on the map)
+constexpr int kMaxListed = 6;     // overview: 1 hero + up to 5 in the side list
 
 struct Aircraft {
   char hex[8] = "";        // ICAO 24-bit address, lower case (may start with '~' for non-ICAO)

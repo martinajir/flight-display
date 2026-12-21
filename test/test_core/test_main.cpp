@@ -5,6 +5,7 @@
 
 #include "fd_adsb_parser.h"
 #include "fd_geo.h"
+#include "fd_radar.h"
 #include "fd_route.h"
 #include "fd_scheduler.h"
 #include "fd_screen_model.h"
@@ -112,9 +113,9 @@ void test_parser_filters_and_sorts_nearest_first() {
   TEST_ASSERT_EQUAL_INT(1, s.rejectedOutside);     // 16.1 km: inside the 9 NM query, outside 15 km
 
   TEST_ASSERT_EQUAL_INT(7, out.totalInRadius);
-  TEST_ASSERT_EQUAL_INT(kMaxAircraft, out.count);
-  const char* expected[kMaxAircraft] = {"aaa001", "aaa002", "aaa003", "aaa005", "aaa004", "aaa006"};
-  for (int i = 0; i < kMaxAircraft; ++i) {
+  TEST_ASSERT_EQUAL_INT(7, out.count);  // all kept for the map
+  const char* expected[7] = {"aaa001", "aaa002", "aaa003", "aaa005", "aaa004", "aaa006", "aaa007"};
+  for (int i = 0; i < 7; ++i) {
     TEST_ASSERT_EQUAL_STRING(expected[i], out.items[i].hex);
     if (i > 0) TEST_ASSERT_TRUE(out.items[i - 1].distanceKm <= out.items[i].distanceKm);
   }
@@ -377,11 +378,27 @@ void test_screen_flights_with_route() {
   TEST_ASSERT_EQUAL_STRING("1.1 km", m.heroDist.c_str());
   TEST_ASSERT_EQUAL_STRING("N 0\xC2\xB0", m.heroDir.c_str());
   TEST_ASSERT_EQUAL_STRING("7 aircraft within 15 km", m.listHeader.c_str());
-  TEST_ASSERT_EQUAL_INT(5, m.rowCount);
+  TEST_ASSERT_EQUAL_INT(5, m.rowCount);  // 7 in radius, overview lists hero + 5
   TEST_ASSERT_EQUAL_STRING("G-HELI", m.rows[0].ident.c_str());  // no callsign -> registration
   TEST_ASSERT_EQUAL_STRING("--", m.rows[0].alt.c_str());
   TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: adsbdb.com", m.credit.c_str());
   TEST_ASSERT_EQUAL_STRING("Updated 14:32", m.updated.c_str());
+
+  // The map gets every aircraft in the radius, not just the listed ones.
+  TEST_ASSERT_EQUAL_INT(7, m.blipCount);
+  TEST_ASSERT_EQUAL_INT(270, m.blips[0].trackDeg);  // hero, 270.3 rounded to 10 degrees
+  TEST_ASSERT_EQUAL_INT(-1, m.blips[1].trackDeg);  // G-HELI has no track
+  TEST_ASSERT_FLOAT_WITHIN(0.5, 90.0, m.blips[1].bearingDeg);
+}
+
+void test_screen_map_positions_only_matter_in_map_view() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  ScreenModel a = buildScreenModel(st);
+  ScreenModel b = a;
+  b.blips[6].bearingDeg += 5;  // an aircraft not in the side list moves
+  TEST_ASSERT_TRUE(a.contentKey() == b.contentKey());
+  TEST_ASSERT_FALSE(a.contentKey(true) == b.contentKey(true));
+  TEST_ASSERT_FALSE(a.contentKey() == a.contentKey(true));
 }
 
 void test_screen_credit_follows_actual_source_and_route_absence() {
@@ -427,6 +444,52 @@ void test_screen_content_key_ignores_clock_only_changes() {
   TEST_ASSERT_FALSE(buildScreenModel(a).contentKey() == buildScreenModel(b).contentKey());
 }
 
+// ---------------------------------------------------------------- radar geometry
+
+void test_radar_offset_north_up_and_clamped() {
+  Offset o = radarOffset(15.0, 0, 15.0, 100);  // due north on the outer ring
+  TEST_ASSERT_EQUAL_INT(0, o.dx);
+  TEST_ASSERT_EQUAL_INT(-100, o.dy);
+  o = radarOffset(7.5, 90, 15.0, 100);  // east, half range
+  TEST_ASSERT_EQUAL_INT(50, o.dx);
+  TEST_ASSERT_EQUAL_INT(0, o.dy);
+  o = radarOffset(15.0, 225, 15.0, 100);  // south-west
+  TEST_ASSERT_EQUAL_INT(-71, o.dx);
+  TEST_ASSERT_EQUAL_INT(71, o.dy);
+  o = radarOffset(30.0, 180, 15.0, 100);  // beyond range: clamped to the ring
+  TEST_ASSERT_EQUAL_INT(0, o.dx);
+  TEST_ASSERT_EQUAL_INT(100, o.dy);
+  o = radarOffset(0.0, 123, 15.0, 100);
+  TEST_ASSERT_EQUAL_INT(0, o.dx);
+  TEST_ASSERT_EQUAL_INT(0, o.dy);
+}
+
+void test_radar_matches_parsed_aircraft_position() {
+  NearbyList out;
+  parseAdsbResponse(kMixedResponse, homeOptions(), out);
+  // aaa002 is due east of home at ~3.7 km.
+  const Aircraft& heli = out.items[1];
+  Offset o = radarOffset(heli.distanceKm, heli.bearingDeg, 15.0, 100);
+  TEST_ASSERT_INT_WITHIN(1, 25, o.dx);
+  TEST_ASSERT_INT_WITHIN(1, 0, o.dy);
+}
+
+void test_plane_icon_rotates_with_track() {
+  Triangle t[kPlaneTriangles];
+  TEST_ASSERT_EQUAL_INT(kPlaneTriangles, planeIcon(0, 10, t));
+  TEST_ASSERT_EQUAL_INT(0, t[0].a.dx);  // nose points up (north)
+  TEST_ASSERT_EQUAL_INT(-10, t[0].a.dy);
+  planeIcon(90, 10, t);
+  TEST_ASSERT_EQUAL_INT(10, t[0].a.dx);  // nose points right (east)
+  TEST_ASSERT_EQUAL_INT(0, t[0].a.dy);
+  planeIcon(180, 10, t);
+  TEST_ASSERT_EQUAL_INT(0, t[0].a.dx);
+  TEST_ASSERT_EQUAL_INT(10, t[0].a.dy);
+  // Wing tips stay symmetric about the fuselage after rotation.
+  planeIcon(45, 10, t);
+  TEST_ASSERT_EQUAL_INT(-t[2].a.dx, t[2].b.dy);
+}
+
 void test_format_helpers() {
   TEST_ASSERT_EQUAL_STRING("0", formatThousands(0).c_str());
   TEST_ASSERT_EQUAL_STRING("999", formatThousands(999).c_str());
@@ -461,6 +524,10 @@ int main(int, char**) {
   RUN_TEST(test_screen_credit_follows_actual_source_and_route_absence);
   RUN_TEST(test_screen_empty_vs_stale);
   RUN_TEST(test_screen_content_key_ignores_clock_only_changes);
+  RUN_TEST(test_screen_map_positions_only_matter_in_map_view);
+  RUN_TEST(test_radar_offset_north_up_and_clamped);
+  RUN_TEST(test_radar_matches_parsed_aircraft_position);
+  RUN_TEST(test_plane_icon_rotates_with_track);
   RUN_TEST(test_format_helpers);
   return UNITY_END();
 }

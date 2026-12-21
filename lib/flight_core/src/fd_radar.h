@@ -1,0 +1,27 @@
+#pragma once
+
+namespace fd {
+
+// Screen-space offset in pixels from the radar centre (x right, y down).
+struct Offset {
+  int dx = 0;
+  int dy = 0;
+};
+
+// Places an aircraft on a north-up radar of radiusPx pixels covering radiusKm.
+// Positions beyond the radius are clamped onto the outer ring.
+Offset radarOffset(double distanceKm, double bearingDeg, double radiusKm, int radiusPx);
+
+// Rotates a point (x right, y down) clockwise by deg, as a compass heading would.
+Offset rotateClockwise(float x, float y, float deg);
+
+struct Triangle {
+  Offset a, b, c;
+};
+
+// A simple plane silhouette (nose, wings, tail) of roughly `size` pixels radius,
+// rotated to trackDeg (0 = nose up/north). Returns the number of triangles written.
+constexpr int kPlaneTriangles = 4;
+int planeIcon(float trackDeg, float size, Triangle out[kPlaneTriangles]);
+
+}  // namespace fd

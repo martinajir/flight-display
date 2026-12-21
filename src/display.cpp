@@ -5,6 +5,7 @@
 #include <U8g2_for_Adafruit_GFX.h>
 
 #include "config.h"
+#include "fd_radar.h"
 #include "pins.h"
 
 namespace display {
@@ -25,6 +26,12 @@ constexpr int kH = Panel::HEIGHT;  // 272
 constexpr int kSplitX = 484;       // hero | list divider
 constexpr int kBannerTop = 214;
 constexpr int kFooterLine = 244;
+
+// Radar map: north-up circle on the left, closest-aircraft panel on the right.
+constexpr int kRadarCx = 118;
+constexpr int kRadarCy = 112;
+constexpr int kRadarR = 96;
+constexpr int kMapPanelX = 240;
 
 int textWidth(const std::string& s) { return u8g2.getUTF8Width(s.c_str()); }
 
@@ -67,9 +74,26 @@ void drawArrow(int x, int yMid, int len) {
   epd.fillTriangle(x + len - 10, yMid - 7, x + len - 10, yMid + 7, x + len, yMid, GxEPD_BLACK);
 }
 
-void drawHero(const fd::ScreenModel& m) {
-  const int left = 12, right = kSplitX - 12;
+// Filled plane silhouette rotated to trackDeg; a ringed dot when the track is unknown.
+void drawPlane(int cx, int cy, int size, int trackDeg) {
+  if (trackDeg < 0) {
+    epd.drawCircle(cx, cy, size / 2 + 1, GxEPD_BLACK);
+    epd.fillCircle(cx, cy, 1, GxEPD_BLACK);
+    return;
+  }
+  fd::Triangle t[fd::kPlaneTriangles];
+  const int n = fd::planeIcon(static_cast<float>(trackDeg), static_cast<float>(size), t);
+  for (int i = 0; i < n; ++i) {
+    epd.fillTriangle(cx + t[i].a.dx, cy + t[i].a.dy, cx + t[i].b.dx, cy + t[i].b.dy, cx + t[i].c.dx,
+                     cy + t[i].c.dy, GxEPD_BLACK);
+  }
+}
+
+// Closest aircraft details between x = left and right (overview hero, or the map side panel).
+void drawHero(const fd::ScreenModel& m, int left, int right) {
   int x = text(left, 48, m.heroIdent, u8g2_font_helvB24_tf, 220);
+  drawPlane(x + 20, 36, 13, m.blips[0].trackDeg);
+  x += 34;
   if (!m.heroAirline.empty()) text(x + 16, 46, m.heroAirline, u8g2_font_helvR14_tf, right - x - 16);
 
   if (!m.originCode.empty()) {
@@ -123,10 +147,48 @@ void drawBannerAndFooter(const fd::ScreenModel& m) {
   if (!m.updated.empty()) textRight(kW - 8, kH - 9, m.updated, u8g2_font_helvR10_tf);
 }
 
-void drawModel(const fd::ScreenModel& m) {
+
+void drawRadar(const fd::ScreenModel& m) {
+  epd.drawCircle(kRadarCx, kRadarCy, kRadarR, GxEPD_BLACK);
+  epd.drawCircle(kRadarCx, kRadarCy, kRadarR / 2, GxEPD_BLACK);
+  text(kRadarCx + 4, kRadarCy - kRadarR + 14, fd::formatRadiusKm(m.radiusKm), u8g2_font_helvR08_tf);
+  text(kRadarCx + 4, kRadarCy - kRadarR / 2 + 14, fd::formatRadiusKm(m.radiusKm / 2), u8g2_font_helvR08_tf);
+  // North marker above the outer ring, and home at the centre.
+  epd.drawFastVLine(kRadarCx, kRadarCy - kRadarR - 3, 7, GxEPD_BLACK);
+  u8g2.setFont(u8g2_font_helvB10_tf);
+  u8g2.setCursor(kRadarCx - 14, kRadarCy - kRadarR - 1);
+  u8g2.print("N");
+  epd.drawFastHLine(kRadarCx - 4, kRadarCy, 9, GxEPD_BLACK);
+  epd.drawFastVLine(kRadarCx, kRadarCy - 4, 9, GxEPD_BLACK);
+
+  // Farthest first so the closest aircraft (index 0) ends up on top, ringed.
+  for (int i = m.blipCount - 1; i >= 0; --i) {
+    const fd::MapBlip& b = m.blips[i];
+    const fd::Offset o = fd::radarOffset(b.distanceKm, b.bearingDeg, m.radiusKm, kRadarR);
+    const int x = kRadarCx + o.dx, y = kRadarCy + o.dy;
+    if (i == 0) {
+      epd.fillCircle(x, y, 13, GxEPD_WHITE);
+      epd.drawCircle(x, y, 13, GxEPD_BLACK);
+      epd.drawCircle(x, y, 12, GxEPD_BLACK);
+    }
+    drawPlane(x, y, i == 0 ? 10 : 7, b.trackDeg);
+  }
+}
+
+void drawModel(const fd::ScreenModel& m, bool mapView) {
   epd.fillScreen(GxEPD_WHITE);
-  if (m.kind == fd::ScreenModel::Kind::Flights) {
-    drawHero(m);
+  const bool flights = m.kind == fd::ScreenModel::Kind::Flights;
+  if (mapView) {
+    drawRadar(m);
+    epd.drawFastVLine(kMapPanelX, 8, kBannerTop - 16, GxEPD_BLACK);
+    if (flights) {
+      drawHero(m, kMapPanelX + 14, kW - 12);
+    } else {
+      text(kMapPanelX + 14, 100, m.headline, u8g2_font_helvB24_tf, kW - kMapPanelX - 26);
+      text(kMapPanelX + 14, 140, m.detail, u8g2_font_helvR14_tf, kW - kMapPanelX - 26);
+    }
+  } else if (flights) {
+    drawHero(m, 12, kSplitX - 12);
     epd.drawFastVLine(kSplitX, 8, kBannerTop - 16, GxEPD_BLACK);
     drawList(m);
   } else {
@@ -153,7 +215,7 @@ void begin() {
   u8g2.setBackgroundColor(GxEPD_WHITE);
 }
 
-void render(const fd::ScreenModel& m) {
+void render(const fd::ScreenModel& m, bool mapView) {
   const bool full = partialSinceFull >= kFullRefreshEvery;
   if (full) {
     epd.setFullWindow();
@@ -163,7 +225,7 @@ void render(const fd::ScreenModel& m) {
   const uint32_t t0 = millis();
   epd.firstPage();
   do {
-    drawModel(m);
+    drawModel(m, mapView);
   } while (epd.nextPage());
   epd.powerOff();
   partialSinceFull = full ? 0 : partialSinceFull + 1;

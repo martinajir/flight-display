@@ -23,13 +23,18 @@ std::string creditFor(DataSource s) {
   }
 }
 
-std::string radiusText(double km) {
+int roundedTrack(const Aircraft& ac) {
+  if (!ac.hasTrack) return -1;
+  return (static_cast<int>(std::lround(ac.trackDeg / 10.0f)) * 10 % 360 + 360) % 360;
+}
+
+}  // namespace
+
+std::string formatRadiusKm(double km) {
   char buf[24];
   std::snprintf(buf, sizeof(buf), "%g km", std::round(km * 10.0) / 10.0);
   return buf;
 }
-
-}  // namespace
 
 std::string formatThousands(long value) {
   char digits[24];
@@ -61,7 +66,7 @@ const char* displayIdent(const Aircraft& ac) {
   return "?";
 }
 
-std::string ScreenModel::contentKey() const {
+std::string ScreenModel::contentKey(bool mapView) const {
   std::string k;
   auto add = [&k](const std::string& s) {
     k += s;
@@ -69,6 +74,7 @@ std::string ScreenModel::contentKey() const {
   };
   k += static_cast<char>('0' + static_cast<int>(kind));
   k += stale ? 'S' : 'F';
+  if (blipCount > 0) k += std::to_string(blips[0].trackDeg);  // overview plane icon
   for (const std::string* s : {&headline, &detail, &heroIdent, &heroAirline, &originCode, &originCity, &destCode,
                                &destCity, &heroAircraft, &heroAlt, &heroSpeed, &heroDist, &heroDir, &listHeader,
                                &banner, &credit}) {
@@ -80,12 +86,21 @@ std::string ScreenModel::contentKey() const {
     add(rows[i].alt);
     add(rows[i].dist);
   }
+  if (mapView) {
+    k += 'M';
+    // Roughly one-pixel resolution on the radar.
+    for (int i = 0; i < blipCount; ++i) {
+      const MapBlip& b = blips[i];
+      add(std::to_string(std::lround(b.distanceKm / radiusKm * 100)) + "/" + std::to_string(std::lround(b.bearingDeg)) +
+          "/" + std::to_string(b.trackDeg));
+    }
+  }
   return k;
 }
 
 ScreenModel buildScreenModel(const AppStatus& st) {
   ScreenModel m;
-  const std::string radius = radiusText(st.radiusKm);
+  const std::string radius = formatRadiusKm(st.radiusKm);
 
   if (!st.hasSnapshot) {
     m.kind = ScreenModel::Kind::Waiting;
@@ -180,13 +195,20 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     std::snprintf(header, sizeof(header), "%d aircraft within %s", list.totalInRadius, radius.c_str());
   }
   m.listHeader = header;
-  for (int i = 1; i < list.count && m.rowCount < kMaxAircraft - 1; ++i) {
+  for (int i = 1; i < list.count && m.rowCount < kMaxListed - 1; ++i) {
     const Aircraft& ac = list.items[i];
     ScreenRow& r = m.rows[m.rowCount++];
     r.ident = displayIdent(ac);
     r.type = ac.typeCode[0] ? ac.typeCode : kUnknown;
     r.alt = formatAltitude(ac);
     r.dist = formatDistanceKm(ac.distanceKm);
+  }
+  m.radiusKm = st.radiusKm;
+  for (int i = 0; i < list.count; ++i) {
+    MapBlip& b = m.blips[m.blipCount++];
+    b.distanceKm = static_cast<float>(list.items[i].distanceKm);
+    b.bearingDeg = static_cast<float>(list.items[i].bearingDeg);
+    b.trackDeg = roundedTrack(list.items[i]);
   }
   return m;
 }

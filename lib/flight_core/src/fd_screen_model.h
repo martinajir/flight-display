@@ -33,6 +33,13 @@ struct ScreenRow {
   std::string dist;
 };
 
+// One aircraft on the radar map, nearest first (index 0 is the hero).
+struct MapBlip {
+  float distanceKm = 0;
+  float bearingDeg = 0;
+  int trackDeg = -1;  // rounded to 10 degrees; -1 if unknown
+};
+
 struct ScreenModel {
   enum class Kind : uint8_t { Waiting, Flights, Empty };
   Kind kind = Kind::Waiting;
@@ -49,10 +56,15 @@ struct ScreenModel {
   std::string heroAircraft;  // "A320  G-EUYM"
   std::string heroAlt, heroSpeed, heroDist, heroDir;
 
-  // Flights: side list (up to kMaxAircraft - 1 rows)
+  // Flights: side list (up to kMaxListed - 1 rows)
   std::string listHeader;
-  ScreenRow rows[kMaxAircraft - 1];
+  ScreenRow rows[kMaxListed - 1];
   int rowCount = 0;
+
+  // Flights: every aircraft kept in the snapshot (radar map; blips[0] is the hero)
+  double radiusKm = 15.0;
+  MapBlip blips[kMaxAircraft];
+  int blipCount = 0;
 
   // Status + footer
   std::string banner;      // non-empty when data is stale or unavailable
@@ -60,7 +72,8 @@ struct ScreenModel {
   std::string updated;     // "Updated 14:32"
 
   // Identity of the content, excluding the clock-only footer, for redraw decisions.
-  std::string contentKey() const;
+  // Map positions only count when the map view is showing.
+  std::string contentKey(bool mapView = false) const;
 };
 
 ScreenModel buildScreenModel(const AppStatus& st);
@@ -68,6 +81,7 @@ ScreenModel buildScreenModel(const AppStatus& st);
 std::string formatThousands(long value);
 std::string formatAltitude(const Aircraft& ac);  // "12,350 ft" or "--"
 std::string formatDistanceKm(double km);         // "8.1 km"
+std::string formatRadiusKm(double km);           // "15 km", "7.5 km"
 const char* displayIdent(const Aircraft& ac);
 
 }  // namespace fd

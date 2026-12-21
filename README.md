@@ -2,8 +2,9 @@
 
 Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-paper**
 (792×272, black/white). The closest aircraft gets a detailed panel (callsign, airline and
-route if known, type/registration, altitude, speed, distance and direction). Up to five
-more are listed beside it, nearest first.
+route if known, type/registration, altitude, speed, distance and direction), with a small
+plane icon pointing along its track. Up to five more are listed beside it, nearest first.
+Press the rotary knob to switch to a **radar map** of every aircraft within the radius.
 
 ## Hardware
 
@@ -52,7 +53,27 @@ The APIs take a whole number of nautical miles, so the firmware queries
   is sent to adsb.lol without checking the server's identity, so it could be captured
   that way.
 
-Out of scope for v1: rotary/button interaction, battery/deep sleep, aircraft silhouettes, OTA.
+### Radar map
+
+Press the rotary knob (CLICK, GPIO5) to switch between the overview and the radar map; press
+again to go back. The display redraws within a moment of the press, using a partial refresh
+(the full refresh every 20 updates still applies). It always starts on the overview after a
+reset.
+
+- North is up. Your location is the cross in the centre. The rings mark half the radius
+  and the full radius, and each is labelled (e.g. `7.5 km` and `15 km`).
+- Every aircraft within the radius (up to 40) is drawn as a small plane rotated to its
+  track, placed by its bearing and distance from you. An aircraft with no track reported
+  is a small ringed dot.
+- The closest aircraft is larger and circled. Its callsign, route, type, altitude, speed,
+  distance and direction are in the panel on the right.
+- While the map is showing it redraws whenever an aircraft moves by about a pixel, so with
+  traffic about once per poll (30 s). The overview only redraws when its text or the
+  closest plane's heading changes.
+- The map uses only the data already fetched. It has no map tiles and makes no extra web
+  requests.
+
+Out of scope: other buttons and rotary turning, battery/deep sleep, aircraft silhouettes, OTA.
 
 ## Setup (Windows)
 
@@ -101,7 +122,11 @@ again. Press **RESET** after flashing.
 4. The panel shows the closest aircraft on the left and the others on the right. The
    footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
    nearby it shows **Clear skies**.
-5. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
+5. Press the rotary knob. The log shows `[ui] map view` and the panel switches to the
+   radar. Check that the aircraft sit in the right direction from you (north up, east to
+   the right) and that each plane points the way it is flying. Press again for
+   `[ui] overview view`.
+6. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
    appears over the last data. If adsb.fi fails while the network is up, the log shows
    `adsb.lol` fetches, at most once per 216 s by default.
 
@@ -112,13 +137,17 @@ again. Press **RESET** after flashing.
   reach the server, so check internet access.
 - `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): the TLS
   handshake failed. This is often a captive portal or a network that blocks the site.
+- Knob press does nothing: check whether the log shows `[ui] ... view`. If one press toggles
+  twice, or not at all, the switch bounces more than the 40 ms debounce in `src/main.cpp` allows.
+- Some ghosting of the previous view after switching is normal with partial refresh; the
+  periodic full refresh clears it.
 - `[E][WiFiClient.cpp:...] setSocketOption(): fail on 0, errno: 9` is a harmless log line
   from the ESP32 Arduino core's HTTPS client. Requests still work.
 
 ## Tests
 
 Hardware-independent logic (parsing, geography, filtering, route cache, rate limiting,
-screen model) lives in `lib/flight_core` and has host unit tests:
+screen model, radar projection and plane icon rotation) lives in `lib/flight_core` and has host unit tests:
 
 ```powershell
 pio test -e native
