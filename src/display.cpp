@@ -3,12 +3,17 @@
 #include <GxEPD2_BW.h>
 #include <SPI.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <U8g2_for_Adafruit_GFX.h>
 
 #include "config.h"
 #include "fd_radar.h"
 #include "pins.h"
+
+#if SHOW_BASEMAP
+#include "london_map.h"
+#endif
 
 namespace display {
 
@@ -187,6 +192,73 @@ fd::Offset radarPoint(float distanceKm, float bearingDeg, double radiusKm) {
   return {kRadarCx + o.dx, kRadarCy + o.dy};
 }
 
+#if SHOW_BASEMAP
+bool inRadar(int x, int y, int radius = kRadarR) {
+  return x * x + y * y <= radius * radius;
+}
+
+fd::MapPoint projectMap(london_map::Location p, double radiusKm) {
+  return fd::projectMapPoint(HOME_LAT, HOME_LON, p.lat, p.lon, radiusKm, kRadarR);
+}
+
+template <size_t N>
+bool drawMapLine(const london_map::Location (&points)[N], double radiusKm, int spacing) {
+  bool drawn = false;
+  int phase = 0;
+  fd::MapPoint previous = projectMap(points[0], radiusKm);
+  for (size_t i = 1; i < N; ++i) {
+    fd::MapPoint a = previous, b = projectMap(points[i], radiusKm);
+    previous = b;
+    if (!fd::clipMapSegment(a, b, kRadarR)) continue;
+    const double dx = b.x - a.x, dy = b.y - a.y;
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::abs(dx), std::abs(dy)))));
+    for (int step = 0; step <= steps; ++step) {
+      if ((phase + step) % spacing != 0) continue;
+      const int x = std::lround(a.x + dx * step / steps);
+      const int y = std::lround(a.y + dy * step / steps);
+      // Subpixel clipping can still round an edge pixel outside the circle.
+      if (!inRadar(x, y)) continue;
+      epd.drawPixel(kRadarCx + x, kRadarCy + y, GxEPD_BLACK);
+      drawn = true;
+    }
+    phase = (phase + steps) % spacing;
+  }
+  return drawn;
+}
+
+bool drawLondonMap(double radiusKm) {
+  if (!(radiusKm > 0) || !std::isfinite(radiusKm)) return false;
+  bool drawn = drawMapLine(london_map::kM25, radiusKm, 4);
+  if (drawMapLine(london_map::kThames, radiusKm, 1)) drawn = true;
+
+  u8g2.setFont(u8g2_font_helvR08_tf);
+  for (const auto& airport : london_map::kAirports) {
+    const fd::MapPoint p = projectMap(airport.location, radiusKm);
+    if (p.x * p.x + p.y * p.y > kRadarR * kRadarR) continue;
+    const int x = std::lround(p.x), y = std::lround(p.y);
+    for (int dy = -2; dy <= 2; ++dy) {
+      const int dx = 2 - std::abs(dy);
+      if (inRadar(x - dx, y + dy)) epd.drawPixel(kRadarCx + x - dx, kRadarCy + y + dy, GxEPD_BLACK);
+      if (dx != 0 && inRadar(x + dx, y + dy)) epd.drawPixel(kRadarCx + x + dx, kRadarCy + y + dy, GxEPD_BLACK);
+    }
+    drawn = true;
+
+    const int w = u8g2.getUTF8Width(airport.code);
+    const int top = y + 3 - u8g2.getFontAscent();
+    const int bottom = y + 3 - u8g2.getFontDescent();
+    for (int left : {x + 5, x - 5 - w}) {
+      const int farX = std::abs(left) > std::abs(left + w) ? left : left + w;
+      const int farY = std::abs(top) > std::abs(bottom) ? top : bottom;
+      if (!inRadar(farX, farY)) continue;
+      u8g2.setCursor(kRadarCx + left, kRadarCy + y + 3);
+      u8g2.print(airport.code);
+      break;
+    }
+  }
+  return drawn;
+}
+#endif
+
 // The hero's recent positions: a dot per fix, joined by a dotted line.
 void drawTrail(const fd::ScreenModel& m) {
   fd::Offset prev{};
@@ -262,6 +334,11 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   epd.fillScreen(GxEPD_WHITE);
   const bool flights = m.kind == fd::ScreenModel::Kind::Flights;
   if (mapView) {
+#if SHOW_BASEMAP
+    if (drawLondonMap(m.radiusKm)) {
+      text(kMapPanelX + 14, kBannerTop - 8, "\xc2\xa9 OpenStreetMap contributors", u8g2_font_helvR08_tf);
+    }
+#endif
     drawRadar(m);
     epd.drawFastVLine(kMapPanelX, 8, kH - 16, GxEPD_BLACK);
     if (flights) {

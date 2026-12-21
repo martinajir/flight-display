@@ -97,8 +97,18 @@ redraw. Refreshes are partial except for the periodic full refresh.
 - While the map is showing it redraws whenever an aircraft moves by about a pixel, so with
   traffic about once per poll (30 s). The overview also redraws when the highlighted row
   or selected plane's heading changes, independently of radar positions.
-- The map uses only the data already fetched. It has no map tiles or background map and
-  makes no extra web requests.
+- Around London, a solid Thames and dotted M25 orbital (including the Dartford Crossing)
+  provide context beneath the radar. Small diamonds mark Heathrow (`LHR`), London City
+  (`LCY`), Gatwick (`LGW`), Stansted (`STN`) and Luton (`LTN`). Only geometry within the
+  configured radius is drawn; airport labels are omitted if they will not fit inside the
+  circle. The basemap is built into the firmware and makes no web requests. Set
+  `SHOW_BASEMAP` to `0` in `include/secrets.h` to hide it.
+- Basemap data: simplified [Thames](https://www.openstreetmap.org/relation/2263653),
+  [M25](https://www.openstreetmap.org/relation/106164) and
+  [Dartford Crossing](https://www.openstreetmap.org/relation/3929584) geometry
+  &copy; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available
+  under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Airport coordinates are
+  from [OurAirports](https://ourairports.com/data/), released into the public domain.
 
 Out of scope: battery/deep sleep, aircraft silhouettes, OTA.
 
