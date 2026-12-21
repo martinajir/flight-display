@@ -197,7 +197,9 @@ void test_adsbdb_route_parsing() {
   TEST_ASSERT_EQUAL_STRING("London", r.originCity);
   TEST_ASSERT_EQUAL_STRING("NCE", r.destIata);
   TEST_ASSERT_EQUAL_STRING("Nice", r.destCity);
-
+  TEST_ASSERT_TRUE(r.hasDestPos);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 43.6584, r.destLat);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 7.21587, r.destLon);
   TEST_ASSERT_EQUAL(RouteParse::NotFound, parseAdsbdbRoute(404, R"({"response":"unknown callsign"})", r));
   TEST_ASSERT_EQUAL(RouteParse::Error, parseAdsbdbRoute(429, "", r));
   TEST_ASSERT_EQUAL(RouteParse::Error, parseAdsbdbRoute(503, "oops", r));
@@ -643,6 +645,45 @@ void test_list_rows_show_routes_with_ident_fallback() {
   TEST_ASSERT_EQUAL_INT(0, firstListed(st));
 }
 
+void test_destination_marker_on_radar_or_ring() {
+  // Far destination due east of a plane at the centre: on the ring.
+  Offset o = destinationMarker({0, 0}, 90, 800, 15, 100);
+  TEST_ASSERT_EQUAL_INT(100, o.dx);
+  TEST_ASSERT_EQUAL_INT(0, o.dy);
+  // From a plane north of centre, the eastward line meets the ring at x = sqrt(100^2 - 50^2).
+  o = destinationMarker({0, -50}, 90, 800, 15, 100);
+  TEST_ASSERT_EQUAL_INT(87, o.dx);
+  TEST_ASSERT_EQUAL_INT(-50, o.dy);
+  // An airport inside the radius is drawn at its own position (5 km north of the plane).
+  o = destinationMarker({0, 0}, 0, 5, 15, 100);
+  TEST_ASSERT_EQUAL_INT(0, o.dx);
+  TEST_ASSERT_EQUAL_INT(-33, o.dy);
+  // A plane on the ring heading outwards stays on the ring.
+  o = destinationMarker({0, -100}, 0, 800, 15, 100);
+  TEST_ASSERT_EQUAL_INT(0, o.dx);
+  TEST_ASSERT_EQUAL_INT(-100, o.dy);
+}
+
+void test_screen_destination_for_hero_route() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  ScreenModel m = buildScreenModel(st);
+  TEST_ASSERT_FALSE(m.hasDestination);  // route unknown: nothing to draw
+  const std::string without = m.contentKey(true);
+
+  RouteInfo r;
+  parseAdsbdbRoute(200, kAdsbdbFound, r);
+  st.routes[0] = &r;
+  m = buildScreenModel(st);
+  TEST_ASSERT_TRUE(m.hasDestination);
+  const Aircraft& hero = st.snapshot.items[0];
+  TEST_ASSERT_FLOAT_WITHIN(0.01, bearingDeg(hero.lat, hero.lon, 43.6584, 7.21587), m.destBearingDeg);
+  TEST_ASSERT_FLOAT_WITHIN(1, 144, m.destBearingDeg);  // Nice is SE of London
+  TEST_ASSERT_FLOAT_WITHIN(30, 1030, m.destDistanceKm);
+  TEST_ASSERT_TRUE(without != m.contentKey(true));
+  TEST_ASSERT_TRUE(buildScreenModel(statusWithSnapshot(kMixedResponse)).contentKey() !=
+                   m.contentKey());  // route text differs on the overview too
+}
+
 void test_format_helpers() {
   TEST_ASSERT_EQUAL_STRING("0", formatThousands(0).c_str());
   TEST_ASSERT_EQUAL_STRING("999", formatThousands(999).c_str());
@@ -687,6 +728,8 @@ int main(int, char**) {
   RUN_TEST(test_selection_follows_hex_until_aircraft_leaves);
   RUN_TEST(test_knob_steps_wrap_and_change_the_overview_key);
   RUN_TEST(test_list_rows_show_routes_with_ident_fallback);
+  RUN_TEST(test_destination_marker_on_radar_or_ring);
+  RUN_TEST(test_screen_destination_for_hero_route);
   RUN_TEST(test_format_helpers);
   return UNITY_END();
 }

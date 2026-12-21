@@ -1,5 +1,6 @@
 #include "fd_radar.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace fd {
@@ -17,6 +18,18 @@ Offset radarOffset(double distanceKm, double bearingDeg, double radiusKm, int ra
   o.dx = static_cast<int>(std::lround(r * radiusPx * std::sin(rad)));
   o.dy = static_cast<int>(std::lround(-r * radiusPx * std::cos(rad)));
   return o;
+}
+
+Offset destinationMarker(Offset from, double bearingDeg, double distanceKm, double radiusKm, int radiusPx) {
+  const double rad = bearingDeg * kPi / 180.0;
+  const double ux = std::sin(rad), uy = -std::cos(rad);
+  const double px = from.dx, py = from.dy, r = radiusPx;
+  double t = radiusKm > 0 ? distanceKm / radiusKm * r : 0;
+  // Distance along the line to the ring: solve |p + t*u| = r for t >= 0.
+  const double b = px * ux + py * uy;
+  const double toRing = -b + std::sqrt(std::max(0.0, b * b - (px * px + py * py - r * r)));
+  if (!(t <= toRing)) t = toRing;
+  return {static_cast<int>(std::lround(px + t * ux)), static_cast<int>(std::lround(py + t * uy))};
 }
 
 Offset rotateClockwise(float x, float y, float deg) {

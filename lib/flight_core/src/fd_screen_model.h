@@ -74,7 +74,10 @@ struct ScreenModel {
   int highlight = 0;
   PolarPoint trail[kTrailPoints];  // hero's recent positions, oldest first
   int trailCount = 0;
-
+  // Hero's destination (destCode) seen from the hero, if its position is known.
+  bool hasDestination = false;
+  float destBearingDeg = 0;
+  float destDistanceKm = 0;
   // Status + footer
   std::string banner;      // non-empty when data is stale or unavailable
   std::string credit;      // data attribution actually used for what is shown

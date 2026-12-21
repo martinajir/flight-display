@@ -12,6 +12,8 @@ struct RouteInfo {
   char originCity[32] = "";
   char destIata[5] = "";
   char destCity[32] = "";
+  bool hasDestPos = false;  // destination airport position, for the radar
+  double destLat = 0, destLon = 0;
 };
 
 enum class RouteParse : uint8_t {

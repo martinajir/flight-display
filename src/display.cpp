@@ -203,6 +203,30 @@ void drawTrail(const fd::ScreenModel& m) {
   }
 }
 
+// A dashed line from the hero towards its destination, ending in an arrowhead and the
+// airport code: at the airport if it is on the radar, else at the outer ring.
+void drawDestination(const fd::ScreenModel& m, fd::Offset hero) {
+  const fd::Offset from{hero.dx - kRadarCx, hero.dy - kRadarCy};
+  const fd::Offset o = fd::destinationMarker(from, m.destBearingDeg, m.destDistanceKm, m.radiusKm, kRadarR);
+  const fd::Offset tip{kRadarCx + o.dx, kRadarCy + o.dy};
+  const int n = std::max(std::abs(tip.dx - hero.dx), std::abs(tip.dy - hero.dy));
+  for (int k = 18; k < n - 8; k += 6) {
+    epd.fillRect(hero.dx + (tip.dx - hero.dx) * k / n, hero.dy + (tip.dy - hero.dy) * k / n, 2, 2, GxEPD_BLACK);
+  }
+  const fd::Offset a = fd::rotateClockwise(-5, 10, m.destBearingDeg);
+  const fd::Offset b = fd::rotateClockwise(5, 10, m.destBearingDeg);
+  epd.fillTriangle(tip.dx, tip.dy, tip.dx + a.dx, tip.dy + a.dy, tip.dx + b.dx, tip.dy + b.dy, GxEPD_BLACK);
+
+  // Label just behind the arrowhead, kept inside the radar area.
+  u8g2.setFont(u8g2_font_helvB10_tf);
+  const int w = textWidth(m.destCode);
+  const fd::Offset back = fd::rotateClockwise(0, 22, m.destBearingDeg);
+  const int x = std::min(std::max(tip.dx + back.dx - w / 2, 2), kMapPanelX - 4 - w);
+  const int y = std::min(std::max(tip.dy + back.dy + 5, 14), kH - 4);
+  epd.fillRect(x - 2, y - 12, w + 4, 15, GxEPD_WHITE);
+  text(x, y, m.destCode, u8g2_font_helvB10_tf);
+}
+
 void drawRadar(const fd::ScreenModel& m) {
   epd.drawCircle(kRadarCx, kRadarCy, kRadarR, GxEPD_BLACK);
   epd.drawCircle(kRadarCx, kRadarCy, kRadarR / 2, GxEPD_BLACK);
@@ -226,6 +250,7 @@ void drawRadar(const fd::ScreenModel& m) {
   if (m.blipCount > 0) {
     const fd::MapBlip& b = m.blips[m.highlight];
     const fd::Offset p = radarPoint(b.distanceKm, b.bearingDeg, m.radiusKm);
+    if (m.hasDestination) drawDestination(m, p);
     epd.fillCircle(p.dx, p.dy, 14, GxEPD_WHITE);
     epd.drawCircle(p.dx, p.dy, 14, GxEPD_BLACK);
     epd.drawCircle(p.dx, p.dy, 13, GxEPD_BLACK);

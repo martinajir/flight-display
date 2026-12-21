@@ -84,6 +84,10 @@ redraw. Refreshes are partial except for the periodic full refresh.
   is a small ringed dot.
 - The highlighted aircraft is larger and circled. Its callsign, route, type, altitude, speed,
   distance and direction are in a compact panel on the right.
+- When its route is known, a dashed line runs from it towards its destination airport,
+  ending in an arrowhead and the airport code (e.g. `NCE`). An airport within the radius
+  is marked at its position; a farther one where that line meets the outer ring. The
+  airport's position comes from the same adsbdb lookup; no extra requests.
 - Its flight path is drawn under the planes as dots joined by a dotted line: one dot per
   poll in which it moved, up to the last 12 (about 6 minutes at 30 s polls). The path is
   built on the board from each successful poll, so it starts empty after a reset and only

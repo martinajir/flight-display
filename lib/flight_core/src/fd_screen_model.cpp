@@ -103,6 +103,10 @@ std::string ScreenModel::contentKey(bool mapView) const {
     }
     k += 'T';
     for (int i = 0; i < trailCount; ++i) addPos(trail[i].distanceKm, trail[i].bearingDeg, "");
+    if (hasDestination) {
+      k += 'D';
+      addPos(std::min(destDistanceKm, static_cast<float>(radiusKm * 2)), destBearingDeg, "");
+    }
   }
   return k;
 }
@@ -204,6 +208,11 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     m.originCity = route->originCity;
     m.destCode = route->destIata;
     m.destCity = route->destCity;
+    if (route->hasDestPos) {
+      m.hasDestination = true;
+      m.destBearingDeg = static_cast<float>(bearingDeg(hero.lat, hero.lon, route->destLat, route->destLon));
+      m.destDistanceKm = static_cast<float>(distanceKm(hero.lat, hero.lon, route->destLat, route->destLon));
+    }
   }
   std::string aircraft = hero.typeCode;
   if (hero.registration[0] && std::string(hero.registration) != m.heroIdent) {
