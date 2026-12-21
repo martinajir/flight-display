@@ -4,6 +4,7 @@
 #include <string>
 
 #include "fd_aircraft.h"
+#include "fd_flight_times.h"
 #include "fd_route.h"
 #include "fd_scheduler.h"
 #include "fd_trail.h"
@@ -26,6 +27,7 @@ struct AppStatus {
   int highlighted = 0;
   const RouteInfo* routes[kMaxAircraft] = {};  // per snapshot item, if known (listed rows only)
   const Trail* heroTrail = nullptr;            // recent positions of the hero, if tracked
+  const FlightTimes* heroTimes = nullptr;      // times for the highlighted aircraft only
   char lastSeenCallsign[9] = "";               // most recent hero, for the empty-sky screen
   char lastSeenTime[6] = "";
 };
@@ -60,6 +62,7 @@ struct ScreenModel {
   std::string originCode, originCity, destCode, destCity;  // empty if route unknown
   std::string heroAircraft;  // "A320  G-EUYM"
   std::string heroAlt, heroSpeed, heroDist, heroDir;
+  std::string heroDep, heroArr;
 
   // Flights: side list (a window into the distance-ordered snapshot)
   std::string listHeader;
@@ -97,7 +100,7 @@ void stepHighlight(AppStatus& st, int steps);
 
 ScreenModel buildScreenModel(const AppStatus& st);
 ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataSource source,
-                              const char* snapshotTime);
+                              const char* snapshotTime, const FlightTimes* times = nullptr);
 
 std::string formatThousands(long value);
 std::string formatAltitude(const Aircraft& ac);  // "12,350 ft" or "--"

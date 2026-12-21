@@ -54,4 +54,11 @@
 #define ADSBLOL_DAILY_BUDGET 400
 #endif
 
+#ifndef AIRLABS_API_KEY
+#define AIRLABS_API_KEY ""
+#endif
+#ifndef AIRLABS_DAILY_BUDGET
+#define AIRLABS_DAILY_BUDGET 30  // UTC day; 0 disables times, never raised above 30
+#endif
+
 #define FIRMWARE_VERSION "0.1.0"

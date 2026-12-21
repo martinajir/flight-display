@@ -27,3 +27,7 @@
 // fallback budget accordingly (stay below the quota of your key tier).
 // #define ADSBLOL_API_KEY "your-key"
 // #define ADSBLOL_DAILY_BUDGET 900
+
+// ---- Optional AirLabs flight times (personal use) ----
+// #define AIRLABS_API_KEY "your-airlabs-key"
+// #define AIRLABS_DAILY_BUDGET 30

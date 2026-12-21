@@ -68,7 +68,7 @@ void localHHMM(char out[6]) {
   strftime(out, 6, "%H:%M", &lt);
 }
 
-HttpResult httpsGet(const char* url, const char* apiKey) {
+HttpResult httpsGet(const char* url, const char* apiKey, uint32_t maxRetryAfterMs) {
   // Encrypted, but the server certificate is NOT verified (user's choice): anyone able to
   // intercept the connection could impersonate the API. See README "HTTPS".
   static WiFiClientSecure client;
@@ -103,12 +103,13 @@ HttpResult httpsGet(const char* url, const char* apiKey) {
     } else {
       strlcpy(res.error, HTTPClient::errorToString(res.status).c_str(), sizeof(res.error));
     }
-    if (tlsErr) Serial.printf("[tls] %s: mbedtls error -0x%04X\n", url, -tlsErr);
+    if (tlsErr) Serial.printf("[tls] %.*s: mbedtls error -0x%04X\n", static_cast<int>(strcspn(url, "?")), url,
+                              -tlsErr);
     http.end();
     return res;
   }
   if (http.hasHeader("Retry-After")) {
-    fd::parseRetryAfter(http.header("Retry-After").c_str(), epochNow(), res.retryAfterMs);
+    fd::parseRetryAfter(http.header("Retry-After").c_str(), epochNow(), res.retryAfterMs, maxRetryAfterMs);
   }
   // HTTP/1.1 (adsb.lol rejects 1.0); getString() handles chunked bodies. Large
   // allocations land in PSRAM, and a truncated body simply fails to parse.

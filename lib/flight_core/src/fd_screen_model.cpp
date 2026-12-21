@@ -59,6 +59,16 @@ void fillHero(ScreenModel& m, const Aircraft& hero, const RouteInfo* route) {
   m.heroDir = buf;
 }
 
+void fillTimes(ScreenModel& m, const FlightTimes* times) {
+  if (!times) return;
+  m.heroDep = formatFlightTime("Dep", times->departure);
+  m.heroArr = formatFlightTime("Arr", times->arrival);
+  if (!m.heroDep.empty() || !m.heroArr.empty()) {
+    if (!m.credit.empty()) m.credit += " | ";
+    m.credit += "Times: AirLabs (airport local)";
+  }
+}
+
 }  // namespace
 
 std::string formatRadiusKm(double km) {
@@ -108,7 +118,7 @@ std::string ScreenModel::contentKey(bool mapView) const {
   if (blipCount > 0) k += std::to_string(blips[highlight].trackDeg);  // hero plane icon
   for (const std::string* s : {&headline, &detail, &heroIdent, &heroAirline, &originCode, &originCity, &destCode,
                                &destCity, &heroAircraft, &heroAlt, &heroSpeed, &heroDist, &heroDir, &listHeader,
-                               &banner, &credit}) {
+                               &banner, &credit, &heroDep, &heroArr}) {
     add(*s);
   }
   for (int i = 0; i < rowCount; ++i) {
@@ -262,6 +272,7 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     r.dist = formatDistanceKm(ac.distanceKm);
   }
   if (anyRoute) m.credit += " | Routes: adsbdb.com";
+  fillTimes(m, st.heroTimes);
   m.radiusKm = st.radiusKm;
   for (int i = 0; i < list.count; ++i) {
     MapBlip& b = m.blips[m.blipCount++];
@@ -277,7 +288,7 @@ ScreenModel buildScreenModel(const AppStatus& st) {
 }
 
 ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataSource source,
-                              const char* snapshotTime) {
+                              const char* snapshotTime, const FlightTimes* times) {
   ScreenModel m;
   m.kind = ScreenModel::Kind::Overhead;
   fillHero(m, ac, route);
@@ -286,6 +297,7 @@ ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataS
   m.credit = creditFor(source);
   if (route) m.credit += " | Routes: adsbdb.com";
   if (snapshotTime[0]) m.updated = std::string("Updated ") + snapshotTime;
+  fillTimes(m, times);
   return m;
 }
 

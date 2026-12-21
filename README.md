@@ -28,6 +28,7 @@ EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK
 | [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
 | [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
 | [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the overhead card and overview list (alert first, then highlight) | At most one new lookup after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
+| [AirLabs](https://airlabs.co/docs/flight) (`/api/v9/flight?flight_icao=...`) | Optional departure and arrival times for the aircraft shown in detail | Personal use, API key required. At most 30 requests per UTC day per device and at least 2 minutes between requests. |
 
 The screen footer always credits the source of the data currently shown
 (`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` when a route is shown).
@@ -47,14 +48,38 @@ The APIs take a whole number of nautical miles, so the firmware queries
   black **STALE** banner showing when it was fetched and why it's stale (for example
   `adsb.fi: HTTP 503` or `Wi-Fi down`).
 - Wi-Fi reconnects automatically, with backoff. The first retry after a failed connect
-  comes after 10 s. The clock syncs over NTP, and is used only for the `Updated HH:MM`
-  footer and the STALE banner.
+  comes after 10 s. The clock syncs over NTP for the `Updated HH:MM` footer, the STALE
+  banner and the optional AirLabs request budget.
 - HTTPS traffic is encrypted, but **server certificates are not verified**
   (`WiFiClientSecure::setInsecure()`). This is a deliberate trade-off for simplicity:
   anyone who can intercept the board's traffic, such as a hostile network or router,
   could impersonate the APIs and show fake flights. If you set `ADSBLOL_API_KEY`, the key
   is sent to adsb.lol without checking the server's identity, so it could be captured
-  that way.
+  that way. The same applies to `AIRLABS_API_KEY` when contacting AirLabs.
+
+### Optional departure and arrival times
+
+Get an [AirLabs API key](https://airlabs.co/account) and set
+`#define AIRLABS_API_KEY "your-key"` in the gitignored `include/secrets.h`, then rebuild
+and flash. Leave the key empty or unset to make no requests and show no times.
+
+The overview and radar hero panels and the overhead card show `Dep` and `Arr` in their
+respective **airport-local times**, not the device's `TZ_INFO`. The free tier provides
+scheduled times. If AirLabs also returns estimated (`e`) or actual (`a`) times or a delay
+(`+15m`), the panel shows those too. The footer credits AirLabs when times are shown.
+
+Only the on-screen hero is queried, by its ADS-B callsign (`flight_icao`); list rows never
+trigger a lookup. AirLabs returns its closest match by flight number, so coverage and match
+accuracy can vary. Results and misses are cached in memory for six hours (or until the
+reported arrival if a timestamp is available, bounded to 30 minutes–12 hours). Missing times
+do not trigger retries within that window. Requests back off on errors and rate limits,
+and serial `[times]` lines show results and the day's usage, never the key.
+
+The daily counter is committed to flash before each attempt, so restarts and failures
+cannot bypass it. It resets at UTC midnight without carrying unused calls forward.
+The cap of 30/day uses at most 930 requests in a 31-day calendar month; set
+`AIRLABS_DAILY_BUDGET` from 0 to 30 to reduce or disable it. Use a dedicated key for
+one display, or divide the budget across all devices and other uses of the same key.
 
 ### Overview list
 

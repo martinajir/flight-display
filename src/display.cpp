@@ -100,19 +100,18 @@ void drawPlane(int cx, int cy, int size, int trackDeg) {
 // Fonts and positions for the hero details: large on the overview, compact beside the radar.
 struct HeroStyle {
   const uint8_t *ident, *airline, *code, *city, *aircraft, *value;
-  int identY, routeY, arrowDy, aircraftY, labelY, valueY, icon, cityW;
+  int identY, routeY, arrowDy, aircraftY, timesY, labelY, valueY, icon, cityW;
   int colDx[4], rowDy[4];  // stat positions: one row on the overview, a 2x2 grid by the radar
 };
 constexpr HeroStyle kOverviewHero{u8g2_font_helvB24_tf, u8g2_font_helvR14_tf, u8g2_font_helvB18_tf,
                                   u8g2_font_helvR12_tf, u8g2_font_helvR14_tf, u8g2_font_helvB18_tf,
-                                  48, 92, 7, 128, 168, 198, 13, 110, {0, 128, 226, 338}, {0, 0, 0, 0}};
+                                  48, 92, 7, 128, 147, 168, 198, 13, 110, {0, 128, 226, 338}, {0, 0, 0, 0}};
 constexpr HeroStyle kMapHero{u8g2_font_helvB18_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
                              u8g2_font_helvR10_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
-                             36, 72, 5, 102, 130, 150, 10, 58, {0, 134, 0, 134}, {0, 0, 40, 40}};
+                             36, 72, 5, 102, 121, 138, 158, 10, 58, {0, 134, 0, 134}, {0, 0, 40, 40}};
 constexpr HeroStyle kOverheadHero{u8g2_font_helvB24_tf, u8g2_font_helvR18_tf, u8g2_font_helvB24_tf,
                                   u8g2_font_helvR14_tf, u8g2_font_helvR14_tf, u8g2_font_helvB24_tf,
-                                  91, 137, 8, 166, 190, 225, 14, 220, {0, 190, 380, 570}, {0, 0, 0, 0}};
-
+                                  91, 137, 8, 166, 182, 190, 225, 14, 220, {0, 190, 380, 570}, {0, 0, 0, 0}};
 // Hero details between x = left and right.
 void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right) {
   int x = text(left, s.identY, m.heroIdent, s.ident, 220);
@@ -130,15 +129,20 @@ void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right)
     text(left, s.routeY - 2, "Route unknown", s.city);
   }
   text(left, s.aircraftY, m.heroAircraft, s.aircraft, right - left);
+  const int mid = (left + right) / 2;
+  if (!m.heroDep.empty()) text(left, s.timesY, m.heroDep, u8g2_font_helvR10_tf, mid - left - 6);
+  if (!m.heroArr.empty()) text(m.heroDep.empty() ? left : mid, s.timesY, m.heroArr, u8g2_font_helvR10_tf, right - mid);
 
+  const int metricShift = m.kind == fd::ScreenModel::Kind::Overhead && (!m.heroDep.empty() || !m.heroArr.empty())
+                              ? 9 : 0;
   static const char* const kLabels[4] = {"ALTITUDE", "SPEED", "DISTANCE", "DIRECTION"};
   const std::string* values[4] = {&m.heroAlt, &m.heroSpeed, &m.heroDist, &m.heroDir};
   for (int i = 0; i < 4; ++i) {
     const int cx = left + s.colDx[i];
     const bool lastInRow = i == 3 || s.rowDy[i + 1] != s.rowDy[i];
-    text(cx, s.labelY + s.rowDy[i], kLabels[i], u8g2_font_helvR08_tf);
-    text(cx, s.valueY + s.rowDy[i], *values[i], s.value, (lastInRow ? right : left + s.colDx[i + 1] - 6) - cx);
-  }
+    text(cx, s.labelY + metricShift + s.rowDy[i], kLabels[i], u8g2_font_helvR08_tf);
+    text(cx, s.valueY + metricShift + s.rowDy[i], *values[i], s.value,
+         (lastInRow ? right : left + s.colDx[i + 1] - 6) - cx);  }
 }
 
 void drawList(const fd::ScreenModel& m) {
