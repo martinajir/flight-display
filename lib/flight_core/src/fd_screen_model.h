@@ -37,7 +37,7 @@ struct ScreenRow {
   std::string dist;
 };
 
-// One aircraft on the radar map, nearest first (index 0 is the hero).
+// One aircraft on the radar map, nearest first.
 struct MapBlip {
   float distanceKm = 0;
   float bearingDeg = 0;
@@ -60,10 +60,11 @@ struct ScreenModel {
   std::string heroAircraft;  // "A320  G-EUYM"
   std::string heroAlt, heroSpeed, heroDist, heroDir;
 
-  // Flights: side list (up to kMaxListed - 1 rows)
+  // Flights: side list (a window into the distance-ordered snapshot)
   std::string listHeader;
-  ScreenRow rows[kMaxListed - 1];
+  ScreenRow rows[kMaxListed];
   int rowCount = 0;
+  int highlightedRow = 0;
 
   // Flights: every aircraft kept in the snapshot (radar map; blips[highlight] is the hero)
   double radiusKm = 15.0;
@@ -85,6 +86,8 @@ struct ScreenModel {
 
 // The hero (AppStatus::highlighted, falling back to the nearest), or nullptr if none.
 const Aircraft* heroAircraft(const AppStatus& st);
+void replaceSnapshot(AppStatus& st, const NearbyList& list);
+void stepHighlight(AppStatus& st, int steps);
 
 ScreenModel buildScreenModel(const AppStatus& st);
 

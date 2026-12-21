@@ -1,11 +1,11 @@
 # flight-display
 
 Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-paper**
-(792×272, black/white). The closest aircraft gets a detailed panel (callsign, airline and
+(792×272, black/white). The highlighted aircraft gets a detailed panel (callsign, airline and
 route if known, type/registration, altitude, speed, distance and direction), with a small
-plane icon pointing along its track. Up to five more are listed beside it, nearest first.
-Press the **MENU** button (the bottom button) to switch to a **radar map** of every aircraft
-within the radius, with the closest one's recent flight path.
+plane icon pointing along its track. Turn the knob to move through the distance-ordered
+list, and click it to show the selected aircraft and its recent flight path on the
+**radar map**. The bottom **MENU** button opens radar on the nearest aircraft.
 
 ## Hardware
 
@@ -25,7 +25,7 @@ EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK
 |---|---|---|
 | [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
 | [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
-| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the closest aircraft only | Hits are cached for 12 h and "unknown callsign" misses for 6 h. Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
+| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the highlighted aircraft, looked up alongside position polls | Hits are cached for 12 h and "unknown callsign" misses for 6 h. Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
 
 The screen footer always credits the source of the data currently shown
 (`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` when a route is shown).
@@ -56,17 +56,23 @@ The APIs take a whole number of nautical miles, so the firmware queries
 
 ### Radar map
 
-Press **MENU** (the bottom button, GPIO2) to switch between the overview and the radar map.
-The rotary knob and the EXIT button do nothing. The display redraws within a moment of the
-press, using a partial refresh (the full refresh every 20 updates still applies). It always
-starts on the overview after a reset.
+Turn the knob up or down (GPIO6 / GPIO4) in either view to move the highlight. The overview
+inverts the selected row and scrolls the six visible rows as needed. Selection wraps at the
+ends of the list and follows the aircraft by its ICAO hex across polls. If it disappears,
+the nearest aircraft takes its place.
+
+Click the knob (GPIO5) to open the radar with the current highlight, or click it again to
+return to the overview. **MENU** (the bottom button, GPIO2) opens radar and selects the
+nearest aircraft, even if radar was already open. The display starts on the overview after
+a reset. Input caught during a fetch is applied before the next redraw. Refreshes are partial
+except for the periodic full refresh. The EXIT button is unused.
 
 - North is up. Your location is the cross in the centre. The rings mark half the radius
   and the full radius, and each is labelled (e.g. `7.5 km` and `15 km`).
 - Every aircraft within the radius (up to 40) is drawn as a small plane rotated to its
   track, placed by its bearing and distance from you. An aircraft with no track reported
   is a small ringed dot.
-- The closest aircraft is larger and circled. Its callsign, route, type, altitude, speed,
+- The highlighted aircraft is larger and circled. Its callsign, route, type, altitude, speed,
   distance and direction are in a compact panel on the right.
 - Its flight path is drawn under the planes as dots joined by a dotted line: one dot per
   poll in which it moved, up to the last 12 (about 6 minutes at 30 s polls). The path is
@@ -75,8 +81,8 @@ starts on the overview after a reset.
   5 minutes are dropped.
 - The STALE banner and footer span only the panel, leaving the radar the full height.
 - While the map is showing it redraws whenever an aircraft moves by about a pixel, so with
-  traffic about once per poll (30 s). The overview only redraws when its text or the
-  closest plane's heading changes.
+  traffic about once per poll (30 s). The overview also redraws when the highlighted row
+  or selected plane's heading changes, independently of radar positions.
 - The map uses only the data already fetched. It has no map tiles or background map and
   makes no extra web requests.
 
@@ -126,14 +132,14 @@ again. Press **RESET** after flashing.
    `[fetch] adsb.fi: 23 raw, 4 in 15.0 km (ground 2, no-pos 1, stale 0, outside 16)`
    followed by the nearest aircraft, and `[route] BAW123: British Airways LHR -> NCE`
    (or `unknown`).
-4. The panel shows the closest aircraft on the left and the others on the right. The
+4. The panel shows the highlighted aircraft on the left and the list on the right. The
    footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
    nearby it shows **Clear skies**.
-5. Press **MENU** (the bottom button). The log shows `[ui] menu -> map view` and the panel
-   switches to the radar. Check that the aircraft sit in the right direction from you
-   (north up, east to the right) and that each plane points the way it is flying. After a
-   few polls a dotted path trails behind the circled plane. Press again for
-   `[ui] menu -> overview view`.
+5. Turn the knob to select a different row (`[ui] knob down -> highlight ...` or
+   `[ui] knob up -> highlight ...`). Click to see `[ui] knob click -> map view (highlight: ...)`
+   and confirm that the same aircraft is circled. After a few polls a dotted path trails
+   behind it. Press **MENU** and check for `[ui] menu -> map view (nearest: ...)` and that the
+   nearest aircraft is now circled. Click the knob again for `[ui] knob click -> overview view (highlight: ...)`.
 6. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
    appears over the last data. If adsb.fi fails while the network is up, the log shows
    `adsb.lol` fetches, at most once per 216 s by default.

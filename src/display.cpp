@@ -137,12 +137,22 @@ void drawList(const fd::ScreenModel& m) {
   text(left, 30, m.listHeader, u8g2_font_helvB12_tf, right - left);
   epd.drawFastHLine(left, 38, right - left, GxEPD_BLACK);
   for (int i = 0; i < m.rowCount; ++i) {
-    const int y = 66 + i * 36;
+    const int y = 62 + i * 29;
     const fd::ScreenRow& r = m.rows[i];
+    const bool highlighted = i == m.highlightedRow;
+    if (highlighted) {
+      epd.fillRect(left - 4, y - 18, right - left + 8, 24, GxEPD_BLACK);
+      u8g2.setForegroundColor(GxEPD_WHITE);
+      u8g2.setBackgroundColor(GxEPD_BLACK);
+    }
     text(left, y, r.ident, u8g2_font_helvB12_tf, 92);
     text(left + 96, y, r.type, u8g2_font_helvR12_tf, 50);
     textRight(right - 70, y, r.alt, u8g2_font_helvR12_tf);
     textRight(right, y, r.dist, u8g2_font_helvR12_tf);
+    if (highlighted) {
+      u8g2.setForegroundColor(GxEPD_BLACK);
+      u8g2.setBackgroundColor(GxEPD_WHITE);
+    }
   }
 }
 

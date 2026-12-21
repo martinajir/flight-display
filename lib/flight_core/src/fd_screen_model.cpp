@@ -1,8 +1,10 @@
 #include "fd_screen_model.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "fd_geo.h"
 
@@ -86,6 +88,7 @@ std::string ScreenModel::contentKey(bool mapView) const {
     add(rows[i].alt);
     add(rows[i].dist);
   }
+  if (rowCount > 0) k += static_cast<char>('0' + highlightedRow);
   if (mapView) {
     k += 'M';
     k += std::to_string(highlight);
@@ -106,6 +109,25 @@ const Aircraft* heroAircraft(const AppStatus& st) {
   const NearbyList& list = st.snapshot;
   if (list.count == 0) return nullptr;
   return &list.items[st.highlighted >= 0 && st.highlighted < list.count ? st.highlighted : 0];
+}
+
+void replaceSnapshot(AppStatus& st, const NearbyList& list) {
+  const Aircraft* previous = heroAircraft(st);
+  st.highlighted = 0;
+  if (previous && previous->hex[0]) {
+    for (int i = 0; i < list.count; ++i) {
+      if (std::strcmp(previous->hex, list.items[i].hex) == 0) {
+        st.highlighted = i;
+        break;
+      }
+    }
+  }
+  st.snapshot = list;
+}
+
+void stepHighlight(AppStatus& st, int steps) {
+  const int count = st.snapshot.count;
+  if (count > 0) st.highlighted = (st.highlighted + steps % count + count) % count;
 }
 
 ScreenModel buildScreenModel(const AppStatus& st) {
@@ -206,8 +228,9 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     std::snprintf(header, sizeof(header), "%d aircraft within %s", list.totalInRadius, radius.c_str());
   }
   m.listHeader = header;
-  for (int i = 0; i < list.count && m.rowCount < kMaxListed - 1; ++i) {
-    if (i == m.highlight) continue;
+  const int first = std::max(0, m.highlight - kMaxListed + 1);
+  m.highlightedRow = m.highlight - first;
+  for (int i = first; i < list.count && m.rowCount < kMaxListed; ++i) {
     const Aircraft& ac = list.items[i];
     ScreenRow& r = m.rows[m.rowCount++];
     r.ident = displayIdent(ac);

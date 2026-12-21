@@ -379,9 +379,9 @@ void test_screen_flights_with_route() {
   TEST_ASSERT_EQUAL_STRING("1.1 km", m.heroDist.c_str());
   TEST_ASSERT_EQUAL_STRING("N 0\xC2\xB0", m.heroDir.c_str());
   TEST_ASSERT_EQUAL_STRING("7 aircraft within 15 km", m.listHeader.c_str());
-  TEST_ASSERT_EQUAL_INT(5, m.rowCount);  // 7 in radius, overview lists hero + 5
-  TEST_ASSERT_EQUAL_STRING("G-HELI", m.rows[0].ident.c_str());  // no callsign -> registration
-  TEST_ASSERT_EQUAL_STRING("--", m.rows[0].alt.c_str());
+  TEST_ASSERT_EQUAL_INT(6, m.rowCount);  // 7 in radius, 6 visible
+  TEST_ASSERT_EQUAL_STRING("G-HELI", m.rows[1].ident.c_str());  // no callsign -> registration
+  TEST_ASSERT_EQUAL_STRING("--", m.rows[1].alt.c_str());
   TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: adsbdb.com", m.credit.c_str());
   TEST_ASSERT_EQUAL_STRING("Updated 14:32", m.updated.c_str());
 
@@ -574,11 +574,49 @@ void test_screen_highlight_and_trail() {
   m = buildScreenModel(st);
   TEST_ASSERT_EQUAL_INT(1, m.highlight);
   TEST_ASSERT_EQUAL_STRING("G-HELI", m.heroIdent.c_str());
-  TEST_ASSERT_EQUAL_STRING("PIA758", m.rows[0].ident.c_str());  // the list skips the hero
-  TEST_ASSERT_EQUAL_INT(5, m.rowCount);
+  TEST_ASSERT_EQUAL_INT(1, m.highlightedRow);
+  TEST_ASSERT_EQUAL_STRING("PIA758", m.rows[0].ident.c_str());  // nearest stays first
+  TEST_ASSERT_EQUAL_STRING("G-HELI", m.rows[m.highlightedRow].ident.c_str());
 
   st.highlighted = 99;  // out of range: back to the nearest
   TEST_ASSERT_EQUAL_STRING("PIA758", buildScreenModel(st).heroIdent.c_str());
+}
+
+void test_selection_follows_hex_until_aircraft_leaves() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  stepHighlight(st, 1);
+  NearbyList next = st.snapshot;
+  // The chosen aircraft now has a callsign and is the farthest away.
+  for (int i = 1; i < next.count - 1; ++i) next.items[i] = st.snapshot.items[i + 1];
+  next.items[next.count - 1] = st.snapshot.items[1];
+  std::strcpy(next.items[next.count - 1].callsign, "NEW123");
+  replaceSnapshot(st, next);
+  TEST_ASSERT_EQUAL_STRING("aaa002", heroAircraft(st)->hex);
+  const ScreenModel m = buildScreenModel(st);
+  TEST_ASSERT_EQUAL_INT(next.count - 1, m.highlight);
+  TEST_ASSERT_EQUAL_INT(6, m.rowCount);
+  TEST_ASSERT_EQUAL_STRING("NEW123", m.rows[m.highlightedRow].ident.c_str());
+
+  --next.count;
+  replaceSnapshot(st, next);
+  TEST_ASSERT_EQUAL_STRING("aaa001", heroAircraft(st)->hex);
+  next.clear();
+  replaceSnapshot(st, next);
+  stepHighlight(st, -1);
+  TEST_ASSERT_NULL(heroAircraft(st));
+}
+
+void test_knob_steps_wrap_and_change_the_overview_key() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  st.snapshot.items[1] = st.snapshot.items[0];  // identical rendered details
+  const std::string before = buildScreenModel(st).contentKey();
+  stepHighlight(st, st.snapshot.count + 1);
+  TEST_ASSERT_EQUAL_INT(1, buildScreenModel(st).highlightedRow);
+  TEST_ASSERT_TRUE(before != buildScreenModel(st).contentKey());
+  stepHighlight(st, -2);
+  TEST_ASSERT_EQUAL_INT(st.snapshot.count - 1, buildScreenModel(st).highlight);
+  stepHighlight(st, 1);
+  TEST_ASSERT_TRUE(before == buildScreenModel(st).contentKey());
 }
 
 void test_format_helpers() {
@@ -622,6 +660,8 @@ int main(int, char**) {
   RUN_TEST(test_trail_keeps_recent_positions_oldest_first);
   RUN_TEST(test_trail_expires_and_reuses_slots);
   RUN_TEST(test_screen_highlight_and_trail);
+  RUN_TEST(test_selection_follows_hex_until_aircraft_leaves);
+  RUN_TEST(test_knob_steps_wrap_and_change_the_overview_key);
   RUN_TEST(test_format_helpers);
   return UNITY_END();
 }

@@ -12,11 +12,10 @@
 #define EPD_SCK 12
 #define EPD_MOSI 11
 
-// MENU, the bottom button (active-low, INPUT_PULLUP), toggles overview / radar map.
+// Active-low contacts (INPUT_PULLUP).
 #define BTN_MENU 2
-
-// Unused by this firmware, listed for reference.
-#define BTN_EXIT 1
 #define ROTARY_UP 6
 #define ROTARY_DOWN 4
 #define ROTARY_CLICK 5
+
+#define BTN_EXIT 1  // unused

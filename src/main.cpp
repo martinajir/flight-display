@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include <atomic>
 #include <string>
 
 #include "config.h"
@@ -40,25 +41,66 @@ uint64_t lastDrawMs = 0;
 
 uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
-// The MENU button (bottom, active-low) toggles overview <-> radar map. The interrupt latches
-// presses made while a fetch is blocking the loop. A press counts once, only after the line
-// has been quiet for kDebounceMs, and the button re-arms only after it has been seen
-// released, so contact bounce on press or release never toggles twice.
+// Each active-low contact must be quiet before a new closure and re-arms on release.
 constexpr uint32_t kDebounceMs = 40;
-volatile bool menuPressed = false;
-volatile bool menuArmed = true;
-volatile uint32_t menuLastEdgeMs = 0;
+std::atomic<int> pendingSteps{0};
+std::atomic<unsigned> pendingClicks{0};
+std::atomic<bool> pendingMenu{false};
 bool mapView = false;
 
-void IRAM_ATTR onMenuEdge() {
+struct Contact {
+  uint8_t pin;
+  uint32_t lastEdgeMs = 0;
+  bool armed = true;
+};
+Contact up{ROTARY_UP}, down{ROTARY_DOWN}, click{ROTARY_CLICK}, menu{BTN_MENU};
+
+bool IRAM_ATTR onContactEdge(Contact& contact) {
   const uint32_t now = millis();
-  if (digitalRead(BTN_MENU) == HIGH) {
-    menuArmed = true;
-  } else if (menuArmed && now - menuLastEdgeMs > kDebounceMs) {
-    menuArmed = false;
-    menuPressed = true;
+  const bool released = digitalRead(contact.pin) == HIGH;
+  const bool pressed = !released && contact.armed && now - contact.lastEdgeMs > kDebounceMs;
+  if (released || pressed) contact.armed = released;
+  contact.lastEdgeMs = now;
+  return pressed;
+}
+
+void IRAM_ATTR onUpEdge() {
+  if (onContactEdge(up)) --pendingSteps;
+}
+void IRAM_ATTR onDownEdge() {
+  if (onContactEdge(down)) ++pendingSteps;
+}
+void IRAM_ATTR onClickEdge() {
+  if (onContactEdge(click)) ++pendingClicks;
+}
+void IRAM_ATTR onMenuEdge() {
+  if (onContactEdge(menu)) pendingMenu = true;
+}
+
+const char* highlightLabel() {
+  const fd::Aircraft* hero = fd::heroAircraft(status);
+  return hero ? fd::displayIdent(*hero) : "none";
+}
+
+bool applyInput() {
+  const int steps = pendingSteps.exchange(0);
+  const unsigned clicks = pendingClicks.exchange(0);
+  const bool nearest = pendingMenu.exchange(false);
+  if (steps != 0 && status.snapshot.count > 0) {
+    fd::stepHighlight(status, steps);
+    Serial.printf("[ui] knob %s -> highlight %s (%d/%d)\n", steps < 0 ? "up" : "down", highlightLabel(),
+                  status.highlighted + 1, status.snapshot.count);
   }
-  menuLastEdgeMs = now;
+  if (nearest) {
+    status.highlighted = 0;
+    mapView = true;
+    Serial.printf("[ui] menu -> map view (nearest: %s)\n", highlightLabel());
+  } else if (clicks % 2 != 0) {
+    mapView = !mapView;
+    Serial.printf("[ui] knob click -> %s view (highlight: %s)\n", mapView ? "map" : "overview",
+                  highlightLabel());
+  }
+  return steps != 0 || clicks != 0 || nearest;
 }
 
 void fetchAircraft(fd::DataSource src) {
@@ -90,8 +132,8 @@ void fetchAircraft(fd::DataSource src) {
     return;
   }
 
+  fd::replaceSnapshot(status, list);
   status.hasSnapshot = true;
-  status.snapshot = list;
   status.snapshotSource = src;
   status.snapshotMs = now;
   net::localHHMM(status.snapshotTime);
@@ -114,14 +156,11 @@ void fetchAircraft(fd::DataSource src) {
 
 // Best-effort route for the hero only; cached (hits and misses).
 void updateHeroRoute() {
-  status.heroRoute = nullptr;
   const fd::Aircraft* hero = fd::heroAircraft(status);
   if (!hero) return;
   const char* cs = hero->callsign;
-  if (!*cs) return;
   const uint64_t now = nowMs();
-  status.heroRoute = routeCache.find(cs, now);
-  if (status.heroRoute || !routeCache.shouldFetch(cs, now) || !routeGate.ready(now)) return;
+  if (!routeCache.shouldFetch(cs, now) || !routeGate.ready(now)) return;
 
   char url[64];
   snprintf(url, sizeof(url), "https://api.adsbdb.com/v0/callsign/%s", cs);
@@ -134,7 +173,6 @@ void updateHeroRoute() {
     case fd::RouteParse::Found:
       routeGate.onSuccess();
       routeCache.recordFound(cs, info, now);
-      status.heroRoute = routeCache.find(cs, now);
       Serial.printf("[route] %s: %s %s -> %s\n", cs, info.airline, info.originIata, info.destIata);
       break;
     case fd::RouteParse::NotFound:
@@ -154,6 +192,7 @@ void maybeRedraw() {
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
   const fd::Aircraft* hero = fd::heroAircraft(status);
+  status.heroRoute = hero ? routeCache.find(hero->callsign, now) : nullptr;
   status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
   const fd::ScreenModel model = fd::buildScreenModel(status);
   std::string key = model.contentKey(mapView);
@@ -184,7 +223,10 @@ void setup() {
                 static_cast<double>(RADIUS_KM), nm, static_cast<unsigned>(POLL_INTERVAL_S),
                 static_cast<unsigned long>(planner.fallbackMinIntervalMs() / 1000));
 
-  pinMode(BTN_MENU, INPUT_PULLUP);
+  for (const Contact* contact : {&up, &down, &click, &menu}) pinMode(contact->pin, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(ROTARY_UP), onUpEdge, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(ROTARY_DOWN), onDownEdge, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(ROTARY_CLICK), onClickEdge, CHANGE);
   attachInterrupt(digitalPinToInterrupt(BTN_MENU), onMenuEdge, CHANGE);
 
   display::begin();
@@ -193,20 +235,17 @@ void setup() {
 }
 
 void loop() {
-  if (menuPressed) {
-    menuPressed = false;
-    mapView = !mapView;
-    Serial.printf("[ui] menu -> %s view\n", mapView ? "map" : "overview");
-    maybeRedraw();  // before any fetch, so the press feels prompt
-  }
+  if (applyInput()) maybeRedraw();
   net::maintain();
   if (net::wifiConnected()) {
     const fd::DataSource src = planner.next(nowMs());
     if (src != fd::DataSource::None) {
       fetchAircraft(src);
+      if (applyInput()) maybeRedraw();
       updateHeroRoute();
     }
   }
+  applyInput();
   maybeRedraw();
-  for (int i = 0; i < 25 && !menuPressed; ++i) delay(10);
+  for (int i = 0; i < 25 && pendingSteps == 0 && pendingClicks == 0 && !pendingMenu; ++i) delay(10);
 }
