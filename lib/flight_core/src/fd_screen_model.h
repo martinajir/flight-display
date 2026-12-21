@@ -46,7 +46,7 @@ struct MapBlip {
 };
 
 struct ScreenModel {
-  enum class Kind : uint8_t { Waiting, Flights, Empty };
+  enum class Kind : uint8_t { Waiting, Flights, Empty, Overhead };
   Kind kind = Kind::Waiting;
   bool stale = false;
 
@@ -96,6 +96,8 @@ void replaceSnapshot(AppStatus& st, const NearbyList& list);
 void stepHighlight(AppStatus& st, int steps);
 
 ScreenModel buildScreenModel(const AppStatus& st);
+ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataSource source,
+                              const char* snapshotTime);
 
 std::string formatThousands(long value);
 std::string formatAltitude(const Aircraft& ac);  // "12,350 ft" or "--"

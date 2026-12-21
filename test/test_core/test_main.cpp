@@ -2,9 +2,11 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "fd_adsb_parser.h"
 #include "fd_geo.h"
+#include "fd_overhead.h"
 #include "fd_radar.h"
 #include "fd_route.h"
 #include "fd_scheduler.h"
@@ -692,6 +694,86 @@ void test_format_helpers() {
   TEST_ASSERT_EQUAL_STRING("14.9 km", formatDistanceKm(14.94).c_str());
 }
 
+void test_overhead_selects_nearest_eligible_and_keeps_it_through_reorder() {
+  OverheadAlert alert(2, 3000, 10000, 600000);
+  NearbyList list;
+  list.count = 4;
+  list.items[0] = {"aaa001", "", "", "", false, 0};
+  list.items[1] = {"aaa002", "", "", "", true, 3000};
+  list.items[2] = {"aaa003", "", "", "", true, 2999};
+  list.items[3] = {"aaa004", "", "", "", true, 1200};
+  for (int i = 0; i < list.count; ++i) list.items[i].distanceKm = 1 + i * 0.5;
+  list.items[2].distanceKm = 2.01;
+  TEST_ASSERT_FALSE(alert.observe(list, 1000));
+  list.items[2].distanceKm = 2;
+  list.items[3].distanceKm = 2;
+  TEST_ASSERT_TRUE(alert.observe(list, 31000));
+  TEST_ASSERT_EQUAL_STRING("aaa003", alert.aircraft()->hex);
+  std::swap(list.items[2], list.items[3]);
+  list.items[2].distanceKm = 0.6;
+  list.items[3].altitudeFt = 2500;
+  TEST_ASSERT_TRUE(alert.observe(list, 61000));
+  TEST_ASSERT_EQUAL_STRING("aaa003", alert.aircraft()->hex);
+  TEST_ASSERT_EQUAL_INT(2500, alert.aircraft()->altitudeFt);
+  TEST_ASSERT_EQUAL_INT(3, alert.dismiss(list, 62000));
+}
+
+void test_overhead_minimum_duration_and_per_aircraft_cooldown() {
+  OverheadAlert alert(2, 3000, 10000, 600000);
+  NearbyList list;
+  list.count = 1;
+  list.items[0] = {"aaa001", "", "", "", true, 1200};
+  TEST_ASSERT_TRUE(alert.observe(list, 1000));
+  list.count = 0;
+  TEST_ASSERT_FALSE(alert.observe(list, 6000));
+  TEST_ASSERT_FALSE(alert.expire(10999, 120000));
+  TEST_ASSERT_EQUAL_STRING("aaa001", alert.aircraft()->hex);
+  TEST_ASSERT_TRUE(alert.expire(11000, 120000));
+  TEST_ASSERT_NULL(alert.aircraft());
+  list.count = 2;
+  list.items[1] = {"aaa002", "", "", "", true, 1000};
+  list.items[1].distanceKm = 1;
+  TEST_ASSERT_TRUE(alert.observe(list, 31000));
+  TEST_ASSERT_EQUAL_STRING("aaa002", alert.aircraft()->hex);
+  list.count = 1;
+  TEST_ASSERT_EQUAL_INT(-1, alert.dismiss(list, 32000));  // dismiss immediately even during minimum
+  list.count = 2;
+  TEST_ASSERT_FALSE(alert.observe(list, 610999));
+  TEST_ASSERT_TRUE(alert.observe(list, 611000));
+  TEST_ASSERT_EQUAL_STRING("aaa001", alert.aircraft()->hex);
+}
+
+void test_overhead_expires_without_fresh_polls() {
+  OverheadAlert alert(2, 3000, 10000, 600000);
+  NearbyList list;
+  list.count = 1;
+  list.items[0] = {"aaa001", "BAW352", "", "A320", true, 1025};
+  TEST_ASSERT_TRUE(alert.observe(list, 1000));
+  TEST_ASSERT_TRUE(alert.observe(list, 31000));
+  TEST_ASSERT_FALSE(alert.expire(151000, 120000));
+  TEST_ASSERT_TRUE(alert.expire(151001, 120000));
+  TEST_ASSERT_FALSE(alert.observe(list, 152000));
+}
+
+void test_overhead_model_shows_cached_route_and_ignores_background_view() {
+  const Aircraft ac{"aaa001", "BAW352", "G-EUYM", "A320", true, 1025, true, 160, true, 90};
+  RouteInfo route;
+  parseAdsbdbRoute(200, kAdsbdbFound, route);
+  const ScreenModel m = buildOverheadModel(ac, &route, DataSource::AdsbFi, "14:32");
+  TEST_ASSERT_EQUAL_STRING("BAW352", m.heroIdent.c_str());
+  TEST_ASSERT_EQUAL_STRING("British Airways", m.heroAirline.c_str());
+  TEST_ASSERT_EQUAL_STRING("LHR", m.originCode.c_str());
+  TEST_ASSERT_EQUAL_STRING("London", m.originCity.c_str());
+  TEST_ASSERT_EQUAL_STRING("NCE", m.destCode.c_str());
+  TEST_ASSERT_EQUAL_STRING("Nice", m.destCity.c_str());
+  TEST_ASSERT_EQUAL_STRING("A320  G-EUYM", m.heroAircraft.c_str());
+  TEST_ASSERT_EQUAL_STRING("1,025 ft", m.heroAlt.c_str());
+  TEST_ASSERT_EQUAL_STRING("160 kt", m.heroSpeed.c_str());
+  TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: adsbdb.com", m.credit.c_str());
+  TEST_ASSERT_EQUAL_STRING(m.contentKey().c_str(), m.contentKey(true).c_str());
+  TEST_ASSERT_TRUE(m.contentKey() != buildOverheadModel(ac, nullptr, DataSource::AdsbFi, "14:32").contentKey());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_distance_known_city_pair);
@@ -730,6 +812,10 @@ int main(int, char**) {
   RUN_TEST(test_list_rows_show_routes_with_ident_fallback);
   RUN_TEST(test_destination_marker_on_radar_or_ring);
   RUN_TEST(test_screen_destination_for_hero_route);
+  RUN_TEST(test_overhead_selects_nearest_eligible_and_keeps_it_through_reorder);
+  RUN_TEST(test_overhead_minimum_duration_and_per_aircraft_cooldown);
+  RUN_TEST(test_overhead_expires_without_fresh_polls);
+  RUN_TEST(test_overhead_model_shows_cached_route_and_ignores_background_view);
   RUN_TEST(test_format_helpers);
   return UNITY_END();
 }

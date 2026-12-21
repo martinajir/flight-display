@@ -9,6 +9,7 @@
 #include "display.h"
 #include "fd_adsb_parser.h"
 #include "fd_geo.h"
+#include "fd_overhead.h"
 #include "fd_route.h"
 #include "fd_scheduler.h"
 #include "fd_screen_model.h"
@@ -32,6 +33,10 @@ fd::RouteCache routeCache;
 fd::SourceGate routeGate(2000, 120000, 1800000);
 fd::AppStatus status;
 fd::TrailStore trails;  // built from each successful poll; no extra requests
+fd::OverheadAlert overhead(OVERHEAD_DISTANCE_KM, OVERHEAD_ALTITUDE_FT, OVERHEAD_MIN_DISPLAY_S * 1000UL,
+                           OVERHEAD_COOLDOWN_S * 1000UL);
+fd::DataSource overheadSource = fd::DataSource::None;
+char overheadTime[sizeof(status.snapshotTime)] = "";
 
 char adsbFiUrl[128];
 char adsbLolUrl[128];
@@ -93,6 +98,14 @@ bool applyInput() {
   const unsigned clicks = pendingClicks.exchange(0);
   const bool nearest = pendingMenu.exchange(false);
   const bool back = pendingExit.exchange(false);
+  const bool hasInput = steps != 0 || clicks != 0 || nearest || back;
+  if (hasInput && overhead.aircraft()) {
+    const int highlight = overhead.dismiss(status.snapshot, nowMs());
+    if (highlight >= 0) status.highlighted = highlight;
+    Serial.printf("[ui] overhead dismissed -> %s view (highlight: %s)\n",
+                  mapView ? "map" : "overview", highlightLabel());
+    return true;
+  }
   if (steps != 0 && status.snapshot.count > 0) {
     fd::stepHighlight(status, steps);
     Serial.printf("[ui] knob %s -> highlight %s (%d/%d)\n", steps < 0 ? "up" : "down", highlightLabel(),
@@ -111,10 +124,10 @@ bool applyInput() {
     mapView = !mapView;
     Serial.printf("[ui] exit -> %s view (highlight: %s)\n", mapView ? "map" : "overview", highlightLabel());
   }
-  return steps != 0 || clicks != 0 || nearest || back;
+  return hasInput;
 }
 
-void fetchAircraft(fd::DataSource src) {
+bool fetchAircraft(fd::DataSource src) {
   static fd::NearbyList list;  // ~4 KB: keep it off the loop task's stack
   fd::ParseStats stats;
   planner.onAttempt(src, nowMs());
@@ -140,7 +153,7 @@ void fetchAircraft(fd::DataSource src) {
     }
     Serial.printf("[fetch] %s failed (%s), retry-after %lu ms\n", fd::sourceName(src), status.lastError,
                   static_cast<unsigned long>(res.retryAfterMs));
-    return;
+    return false;
   }
 
   fd::replaceSnapshot(status, list);
@@ -163,16 +176,33 @@ void fetchAircraft(fd::DataSource src) {
                   a.registration, a.hasAltitude ? static_cast<long>(a.altitudeFt) : -1L, a.distanceKm,
                   fd::compassPoint(a.bearingDeg));
   }
+  return true;
 }
 
-// Best-effort routes for the listed rows, hero first: at most one new adsbdb lookup per
-// call, sharing the cache (hits and misses) and the rate gate, so a full list fills in
-// over a few polls.
+void observeOverhead() {
+  const bool wasActive = overhead.aircraft() != nullptr;
+  if (!overhead.observe(status.snapshot, status.snapshotMs)) return;
+  overheadSource = status.snapshotSource;
+  memcpy(overheadTime, status.snapshotTime, sizeof(overheadTime));
+  if (!wasActive) {
+    const fd::Aircraft& ac = *overhead.aircraft();
+    Serial.printf("[alert] overhead %s (%s): %.1f km, %ld ft\n", fd::displayIdent(ac), ac.hex,
+                  ac.distanceKm, static_cast<long>(ac.altitudeFt));
+  }
+}
+
+// Best-effort routes for the alert and listed rows, alert first, then hero: at most one
+// new adsbdb lookup per call, sharing the cache (hits and misses) and the rate gate, so a
+// full list fills in over a few polls.
 void updateListedRoutes() {
-  const fd::Aircraft* hero = fd::heroAircraft(status);
-  if (!hero) return;
   const uint64_t now = nowMs();
-  const char* cs = routeCache.shouldFetch(hero->callsign, now) ? hero->callsign : nullptr;
+  const char* cs = nullptr;
+  for (const fd::Aircraft* ac : {overhead.aircraft(), fd::heroAircraft(status)}) {
+    if (ac && routeCache.shouldFetch(ac->callsign, now)) {
+      cs = ac->callsign;
+      break;
+    }
+  }
   const int first = fd::firstListed(status);
   for (int i = first; !cs && i < status.snapshot.count && i < first + fd::kMaxListed; ++i) {
     if (routeCache.shouldFetch(status.snapshot.items[i].callsign, now)) cs = status.snapshot.items[i].callsign;
@@ -204,8 +234,16 @@ void updateListedRoutes() {
   }
 }
 
-void maybeRedraw() {
-  const uint64_t now = nowMs();
+bool clearExpiredOverhead(uint64_t now) {
+  if (!overhead.expire(now, status.staleAfterMs)) return false;
+  Serial.printf("[alert] overhead cleared -> %s view (no longer confirmed)\n", mapView ? "map" : "overview");
+  return true;
+}
+
+fd::ScreenModel currentModel(uint64_t now) {
+  if (const fd::Aircraft* ac = overhead.aircraft()) {
+    return fd::buildOverheadModel(*ac, routeCache.find(ac->callsign, now), overheadSource, overheadTime);
+  }
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
   const fd::Aircraft* hero = fd::heroAircraft(status);
@@ -215,7 +253,13 @@ void maybeRedraw() {
     status.routes[i] = routeCache.find(status.snapshot.items[i].callsign, now);
   }
   status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
-  const fd::ScreenModel model = fd::buildScreenModel(status);
+  return fd::buildScreenModel(status);
+}
+
+void maybeRedraw() {
+  const uint64_t now = nowMs();
+  clearExpiredOverhead(now);
+  const fd::ScreenModel model = currentModel(now);
   std::string key = model.contentKey(mapView);
   if (key == lastDrawnKey && lastDrawMs != 0 && now - lastDrawMs < kMinRedrawMs) return;
   display::render(model, mapView);
@@ -262,8 +306,16 @@ void loop() {
   if (net::wifiConnected()) {
     const fd::DataSource src = planner.next(nowMs());
     if (src != fd::DataSource::None) {
-      fetchAircraft(src);
-      if (applyInput()) maybeRedraw();
+      const bool fresh = fetchAircraft(src);
+      const bool wasActive = overhead.aircraft() != nullptr;
+      const bool input = applyInput();
+      // Input queued during the fetch can dismiss the current card without immediately replacing it.
+      if (fresh && !(wasActive && input)) observeOverhead();
+      const bool cleared = clearExpiredOverhead(nowMs());
+      if (input || cleared || (!wasActive && overhead.aircraft())) {
+        maybeRedraw();
+        if (applyInput()) maybeRedraw();
+      }
       updateListedRoutes();
     }
   }

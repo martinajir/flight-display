@@ -27,7 +27,7 @@ EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK
 |---|---|---|
 | [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
 | [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
-| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the aircraft in the overview list (highlighted first) | At most one new lookup after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
+| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the overhead card and overview list (alert first, then highlight) | At most one new lookup after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
 
 The screen footer always credits the source of the data currently shown
 (`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` when a route is shown).
@@ -75,7 +75,7 @@ return to the overview. **EXIT** (the bottom button, GPIO1) also switches betwee
 in either direction, keeping the highlight. **MENU** (the top button, GPIO2)
 highlights the nearest aircraft and stays in the current view (list or radar). The display
 starts on the overview after a reset. Input caught during a fetch is applied before the next
-redraw. Refreshes are partial except for the periodic full refresh.
+redraw. Refreshes are partial except for the periodic full refresh and overhead card transitions.
 
 - North is up. Your location is the cross in the centre. The rings mark half the radius
   and the full radius, and each is labelled (e.g. `7.5 km` and `15 km`).
@@ -113,6 +113,25 @@ redraw. Refreshes are partial except for the periodic full refresh.
   available under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), fetched via
   the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API). The radar footer
   shows "© OpenStreetMap contributors" when the map is drawn.
+
+### Overhead alert
+
+The nearest airborne aircraft within **2 km** of home and reporting an altitude
+**below 3,000 ft** opens a full-screen **OVERHEAD** card from either view. It shows
+the callsign, airline, route with cities where known, type, registration, altitude,
+speed, distance and bearing. The alert gets priority for the existing route lookup
+slot; if no route is known, the card still shows the aircraft details.
+
+The card follows that aircraft until a poll no longer confirms it is nearby (or the
+last qualifying data goes stale), and stays up for at least 10 seconds unless dismissed.
+Press MENU, EXIT or the knob, or turn the knob, to dismiss it without changing views.
+Manual dismissal highlights the alert aircraft if still listed; automatic dismissal
+keeps the previous selection. That ICAO hex cannot trigger again for 10 minutes after
+dismissal. Entering and leaving the card use full refreshes. Polling still runs every
+30 seconds, so fast passes between polls may not be seen.
+
+Override `OVERHEAD_DISTANCE_KM`, `OVERHEAD_ALTITUDE_FT`, `OVERHEAD_MIN_DISPLAY_S` and
+`OVERHEAD_COOLDOWN_S` in `include/secrets.h` as needed.
 
 Out of scope: battery/deep sleep, aircraft silhouettes, OTA.
 
@@ -209,6 +228,11 @@ again. Press **RESET** after flashing.
 6. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
    appears over the last data. If adsb.fi fails while the network is up, the log shows
    `adsb.lol` fetches, at most once per 216 s by default.
+7. When a low aircraft passes nearby, look for `[alert] overhead <ident> (<hex>): <distance> km, <altitude> ft`
+   and `[epd] full refresh`. Check the card details and press a control to see
+   `[ui] overhead dismissed -> <map|overview> view (highlight: <ident>)`. For a later pass,
+   let it clear on its own: `[alert] overhead cleared -> <map|overview> view (no longer confirmed)`.
+   Both dismissals should do a full refresh, and the same hex should not re-alert within 10 minutes.
 
 **Troubleshooting**
 - If the image is upside down, set `#define DISPLAY_ROTATION 2` in `include/secrets.h`.
