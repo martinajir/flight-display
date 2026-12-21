@@ -3,9 +3,11 @@
 Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-paper**
 (792×272, black/white). The highlighted aircraft gets a detailed panel (callsign, airline and
 route if known, type/registration, altitude, speed, distance and direction), with a small
-plane icon pointing along its track. Turn the knob to move through the distance-ordered
-list, and click it to show the selected aircraft and its recent flight path on the
-**radar map**. The bottom **MENU** button opens radar on the nearest aircraft.
+plane icon pointing along its track. Up to six aircraft are listed beside it, nearest
+first, each showing its route (e.g. `LHR → NCE`) once known. Turn the knob to move through
+the list, and click it to show the selected aircraft and its recent flight path on the
+**radar map**. The bottom **MENU** button opens radar on the nearest aircraft, and
+**EXIT** returns to the list.
 
 ## Hardware
 
@@ -25,7 +27,7 @@ EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK
 |---|---|---|
 | [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
 | [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
-| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the highlighted aircraft, looked up alongside position polls | Hits are cached for 12 h and "unknown callsign" misses for 6 h. Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
+| [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the aircraft in the overview list (highlighted first) | At most one new lookup after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
 
 The screen footer always credits the source of the data currently shown
 (`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` when a route is shown).
@@ -54,6 +56,13 @@ The APIs take a whole number of nautical miles, so the firmware queries
   is sent to adsb.lol without checking the server's identity, so it could be captured
   that way.
 
+### Overview list
+
+Each row shows the route as IATA codes with a small arrow (`LHR → NCE`), then the type,
+altitude and distance. Until a route is known, or if adsbdb doesn't know the callsign, the
+row shows the callsign instead (or the registration or ICAO hex if there is no callsign).
+The highlighted row is inverted.
+
 ### Radar map
 
 Turn the knob up or down (GPIO6 / GPIO4) in either view to move the highlight. The overview
@@ -62,10 +71,11 @@ ends of the list and follows the aircraft by its ICAO hex across polls. If it di
 the nearest aircraft takes its place.
 
 Click the knob (GPIO5) to open the radar with the current highlight, or click it again to
-return to the overview. **MENU** (the bottom button, GPIO2) opens radar and selects the
-nearest aircraft, even if radar was already open. The display starts on the overview after
-a reset. Input caught during a fetch is applied before the next redraw. Refreshes are partial
-except for the periodic full refresh. The EXIT button is unused.
+return to the overview. **EXIT** (GPIO1) also returns from the radar to the overview,
+keeping the highlight; on the overview it does nothing. **MENU** (the bottom button, GPIO2)
+opens radar and selects the nearest aircraft, even if radar was already open. The display
+starts on the overview after a reset. Input caught during a fetch is applied before the next
+redraw. Refreshes are partial except for the periodic full refresh.
 
 - North is up. Your location is the cross in the centre. The rings mark half the radius
   and the full radius, and each is labelled (e.g. `7.5 km` and `15 km`).
@@ -86,7 +96,7 @@ except for the periodic full refresh. The EXIT button is unused.
 - The map uses only the data already fetched. It has no map tiles or background map and
   makes no extra web requests.
 
-Out of scope: the rotary knob, the EXIT button, battery/deep sleep, aircraft silhouettes, OTA.
+Out of scope: battery/deep sleep, aircraft silhouettes, OTA.
 
 ## Setup (Windows)
 
@@ -132,13 +142,16 @@ again. Press **RESET** after flashing.
    `[fetch] adsb.fi: 23 raw, 4 in 15.0 km (ground 2, no-pos 1, stale 0, outside 16)`
    followed by the nearest aircraft, and `[route] BAW123: British Airways LHR -> NCE`
    (or `unknown`).
-4. The panel shows the highlighted aircraft on the left and the list on the right. The
+4. The panel shows the highlighted aircraft on the left and the list on the right. Over
+   the next few polls the rows switch from callsigns to routes such as `LHR → NCE`, one per
+   poll (each with a `[route] ...` log line). The
    footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
    nearby it shows **Clear skies**.
 5. Turn the knob to select a different row (`[ui] knob down -> highlight ...` or
    `[ui] knob up -> highlight ...`). Click to see `[ui] knob click -> map view (highlight: ...)`
    and confirm that the same aircraft is circled. After a few polls a dotted path trails
-   behind it. Press **MENU** and check for `[ui] menu -> map view (nearest: ...)` and that the
+   behind it. Press **EXIT** for `[ui] exit -> overview view (highlight: ...)`, with the same
+   row still inverted. Press **MENU** and check for `[ui] menu -> map view (nearest: ...)` and that the
    nearest aircraft is now circled. Click the knob again for `[ui] knob click -> overview view (highlight: ...)`.
 6. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
    appears over the last data. If adsb.fi fails while the network is up, the log shows
@@ -151,7 +164,8 @@ again. Press **RESET** after flashing.
   reach the server, so check internet access.
 - `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): the TLS
   handshake failed. This is often a captive portal or a network that blocks the site.
-- Pressing MENU does nothing: check whether the log shows `[ui] menu ...`. Each press
+- Pressing MENU or EXIT does nothing: check whether the log shows `[ui] menu ...` or
+  `[ui] exit ...` (EXIT only acts on the radar). Each press
   should log exactly one line. If one press switches twice, or quick presses are missed,
   adjust `kDebounceMs` (40 ms) in `src/main.cpp`.
 - The flight path only grows while the circled aircraft keeps reporting new positions;

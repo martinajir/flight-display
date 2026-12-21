@@ -24,14 +24,15 @@ struct AppStatus {
   double radiusKm = 15.0;
   // The aircraft shown in detail ("hero"): an index into snapshot, 0 = nearest.
   int highlighted = 0;
-  const RouteInfo* heroRoute = nullptr;  // route for the hero, if known
-  const Trail* heroTrail = nullptr;      // recent positions of the hero, if tracked
-  char lastSeenCallsign[9] = "";         // most recent hero, for the empty-sky screen
+  const RouteInfo* routes[kMaxAircraft] = {};  // per snapshot item, if known (listed rows only)
+  const Trail* heroTrail = nullptr;            // recent positions of the hero, if tracked
+  char lastSeenCallsign[9] = "";               // most recent hero, for the empty-sky screen
   char lastSeenTime[6] = "";
 };
 
 struct ScreenRow {
-  std::string ident;  // callsign, else registration, else hex
+  std::string ident;         // callsign, else registration, else hex (shown if no route)
+  std::string origin, dest;  // IATA codes, empty if the route is unknown
   std::string type;
   std::string alt;
   std::string dist;
@@ -86,6 +87,8 @@ struct ScreenModel {
 
 // The hero (AppStatus::highlighted, falling back to the nearest), or nullptr if none.
 const Aircraft* heroAircraft(const AppStatus& st);
+// Snapshot index of the first overview row; the list shows up to kMaxListed from here.
+int firstListed(const AppStatus& st);
 void replaceSnapshot(AppStatus& st, const NearbyList& list);
 void stepHighlight(AppStatus& st, int steps);
 

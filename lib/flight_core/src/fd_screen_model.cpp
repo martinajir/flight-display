@@ -84,6 +84,8 @@ std::string ScreenModel::contentKey(bool mapView) const {
   }
   for (int i = 0; i < rowCount; ++i) {
     add(rows[i].ident);
+    add(rows[i].origin);
+    add(rows[i].dest);
     add(rows[i].type);
     add(rows[i].alt);
     add(rows[i].dist);
@@ -123,6 +125,11 @@ void replaceSnapshot(AppStatus& st, const NearbyList& list) {
     }
   }
   st.snapshot = list;
+}
+
+int firstListed(const AppStatus& st) {
+  const int hero = st.highlighted >= 0 && st.highlighted < st.snapshot.count ? st.highlighted : 0;
+  return std::max(0, hero - kMaxListed + 1);
 }
 
 void stepHighlight(AppStatus& st, int steps) {
@@ -191,13 +198,12 @@ ScreenModel buildScreenModel(const AppStatus& st) {
   const Aircraft& hero = *heroAircraft(st);
   m.highlight = static_cast<int>(&hero - list.items);
   m.heroIdent = displayIdent(hero);
-  if (st.heroRoute) {
-    m.heroAirline = st.heroRoute->airline;
-    m.originCode = st.heroRoute->originIata;
-    m.originCity = st.heroRoute->originCity;
-    m.destCode = st.heroRoute->destIata;
-    m.destCity = st.heroRoute->destCity;
-    m.credit += " | Routes: adsbdb.com";
+  if (const RouteInfo* route = st.routes[m.highlight]) {
+    m.heroAirline = route->airline;
+    m.originCode = route->originIata;
+    m.originCity = route->originCity;
+    m.destCode = route->destIata;
+    m.destCity = route->destCity;
   }
   std::string aircraft = hero.typeCode;
   if (hero.registration[0] && std::string(hero.registration) != m.heroIdent) {
@@ -228,16 +234,23 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     std::snprintf(header, sizeof(header), "%d aircraft within %s", list.totalInRadius, radius.c_str());
   }
   m.listHeader = header;
-  const int first = std::max(0, m.highlight - kMaxListed + 1);
+  const int first = firstListed(st);
   m.highlightedRow = m.highlight - first;
+  bool anyRoute = false;
   for (int i = first; i < list.count && m.rowCount < kMaxListed; ++i) {
     const Aircraft& ac = list.items[i];
     ScreenRow& r = m.rows[m.rowCount++];
     r.ident = displayIdent(ac);
+    if (const RouteInfo* route = st.routes[i]) {
+      r.origin = route->originIata;
+      r.dest = route->destIata;
+      anyRoute = true;
+    }
     r.type = ac.typeCode[0] ? ac.typeCode : kUnknown;
     r.alt = formatAltitude(ac);
     r.dist = formatDistanceKm(ac.distanceKm);
   }
+  if (anyRoute) m.credit += " | Routes: adsbdb.com";
   m.radiusKm = st.radiusKm;
   for (int i = 0; i < list.count; ++i) {
     MapBlip& b = m.blips[m.blipCount++];

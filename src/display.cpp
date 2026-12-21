@@ -145,8 +145,17 @@ void drawList(const fd::ScreenModel& m) {
       u8g2.setForegroundColor(GxEPD_WHITE);
       u8g2.setBackgroundColor(GxEPD_BLACK);
     }
-    text(left, y, r.ident, u8g2_font_helvB12_tf, 92);
-    text(left + 96, y, r.type, u8g2_font_helvR12_tf, 50);
+    const uint16_t ink = highlighted ? GxEPD_WHITE : GxEPD_BLACK;
+    if (r.origin.empty()) {
+      text(left, y, r.ident, u8g2_font_helvB12_tf, 104);
+    } else {
+      // "LHR -> NCE": the fonts have no arrow glyph, so draw a small one.
+      const int x = text(left, y, r.origin, u8g2_font_helvB12_tf, 48) + 4;
+      epd.fillRect(x, y - 6, 8, 2, ink);
+      epd.fillTriangle(x + 7, y - 9, x + 7, y - 1, x + 12, y - 5, ink);
+      text(x + 16, y, r.dest, u8g2_font_helvB12_tf, left + 104 - x - 16);
+    }
+    text(left + 108, y, r.type, u8g2_font_helvR12_tf, 44);
     textRight(right - 70, y, r.alt, u8g2_font_helvR12_tf);
     textRight(right, y, r.dist, u8g2_font_helvR12_tf);
     if (highlighted) {

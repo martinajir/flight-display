@@ -1,6 +1,8 @@
 #include <Arduino.h>
 
+#include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <string>
 
 #include "config.h"
@@ -46,6 +48,7 @@ constexpr uint32_t kDebounceMs = 40;
 std::atomic<int> pendingSteps{0};
 std::atomic<unsigned> pendingClicks{0};
 std::atomic<bool> pendingMenu{false};
+std::atomic<bool> pendingExit{false};
 bool mapView = false;
 
 struct Contact {
@@ -53,7 +56,7 @@ struct Contact {
   uint32_t lastEdgeMs = 0;
   bool armed = true;
 };
-Contact up{ROTARY_UP}, down{ROTARY_DOWN}, click{ROTARY_CLICK}, menu{BTN_MENU};
+Contact up{ROTARY_UP}, down{ROTARY_DOWN}, click{ROTARY_CLICK}, menu{BTN_MENU}, exitBtn{BTN_EXIT};
 
 bool IRAM_ATTR onContactEdge(Contact& contact) {
   const uint32_t now = millis();
@@ -76,6 +79,9 @@ void IRAM_ATTR onClickEdge() {
 void IRAM_ATTR onMenuEdge() {
   if (onContactEdge(menu)) pendingMenu = true;
 }
+void IRAM_ATTR onExitEdge() {
+  if (onContactEdge(exitBtn)) pendingExit = true;
+}
 
 const char* highlightLabel() {
   const fd::Aircraft* hero = fd::heroAircraft(status);
@@ -86,6 +92,7 @@ bool applyInput() {
   const int steps = pendingSteps.exchange(0);
   const unsigned clicks = pendingClicks.exchange(0);
   const bool nearest = pendingMenu.exchange(false);
+  const bool back = pendingExit.exchange(false);
   if (steps != 0 && status.snapshot.count > 0) {
     fd::stepHighlight(status, steps);
     Serial.printf("[ui] knob %s -> highlight %s (%d/%d)\n", steps < 0 ? "up" : "down", highlightLabel(),
@@ -100,7 +107,11 @@ bool applyInput() {
     Serial.printf("[ui] knob click -> %s view (highlight: %s)\n", mapView ? "map" : "overview",
                   highlightLabel());
   }
-  return steps != 0 || clicks != 0 || nearest;
+  if (back && mapView) {  // EXIT does nothing on the overview
+    mapView = false;
+    Serial.printf("[ui] exit -> overview view (highlight: %s)\n", highlightLabel());
+  }
+  return steps != 0 || clicks != 0 || nearest || back;
 }
 
 void fetchAircraft(fd::DataSource src) {
@@ -154,13 +165,19 @@ void fetchAircraft(fd::DataSource src) {
   }
 }
 
-// Best-effort route for the hero only; cached (hits and misses).
-void updateHeroRoute() {
+// Best-effort routes for the listed rows, hero first: at most one new adsbdb lookup per
+// call, sharing the cache (hits and misses) and the rate gate, so a full list fills in
+// over a few polls.
+void updateListedRoutes() {
   const fd::Aircraft* hero = fd::heroAircraft(status);
   if (!hero) return;
-  const char* cs = hero->callsign;
   const uint64_t now = nowMs();
-  if (!routeCache.shouldFetch(cs, now) || !routeGate.ready(now)) return;
+  const char* cs = routeCache.shouldFetch(hero->callsign, now) ? hero->callsign : nullptr;
+  const int first = fd::firstListed(status);
+  for (int i = first; !cs && i < status.snapshot.count && i < first + fd::kMaxListed; ++i) {
+    if (routeCache.shouldFetch(status.snapshot.items[i].callsign, now)) cs = status.snapshot.items[i].callsign;
+  }
+  if (!cs || !routeGate.ready(now)) return;
 
   char url[64];
   snprintf(url, sizeof(url), "https://api.adsbdb.com/v0/callsign/%s", cs);
@@ -192,7 +209,11 @@ void maybeRedraw() {
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
   const fd::Aircraft* hero = fd::heroAircraft(status);
-  status.heroRoute = hero ? routeCache.find(hero->callsign, now) : nullptr;
+  std::fill(std::begin(status.routes), std::end(status.routes), nullptr);
+  const int first = fd::firstListed(status);
+  for (int i = first; i < status.snapshot.count && i < first + fd::kMaxListed; ++i) {
+    status.routes[i] = routeCache.find(status.snapshot.items[i].callsign, now);
+  }
   status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
   const fd::ScreenModel model = fd::buildScreenModel(status);
   std::string key = model.contentKey(mapView);
@@ -223,11 +244,12 @@ void setup() {
                 static_cast<double>(RADIUS_KM), nm, static_cast<unsigned>(POLL_INTERVAL_S),
                 static_cast<unsigned long>(planner.fallbackMinIntervalMs() / 1000));
 
-  for (const Contact* contact : {&up, &down, &click, &menu}) pinMode(contact->pin, INPUT_PULLUP);
+  for (const Contact* contact : {&up, &down, &click, &menu, &exitBtn}) pinMode(contact->pin, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(ROTARY_UP), onUpEdge, CHANGE);
   attachInterrupt(digitalPinToInterrupt(ROTARY_DOWN), onDownEdge, CHANGE);
   attachInterrupt(digitalPinToInterrupt(ROTARY_CLICK), onClickEdge, CHANGE);
   attachInterrupt(digitalPinToInterrupt(BTN_MENU), onMenuEdge, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(BTN_EXIT), onExitEdge, CHANGE);
 
   display::begin();
   maybeRedraw();
@@ -242,10 +264,10 @@ void loop() {
     if (src != fd::DataSource::None) {
       fetchAircraft(src);
       if (applyInput()) maybeRedraw();
-      updateHeroRoute();
+      updateListedRoutes();
     }
   }
   applyInput();
   maybeRedraw();
-  for (int i = 0; i < 25 && pendingSteps == 0 && pendingClicks == 0 && !pendingMenu; ++i) delay(10);
+  for (int i = 0; i < 25 && pendingSteps == 0 && pendingClicks == 0 && !pendingMenu && !pendingExit; ++i) delay(10);
 }

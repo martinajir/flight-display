@@ -364,7 +364,7 @@ void test_screen_flights_with_route() {
   AppStatus st = statusWithSnapshot(kMixedResponse);
   RouteInfo r;
   parseAdsbdbRoute(200, kAdsbdbFound, r);
-  st.heroRoute = &r;
+  st.routes[0] = &r;
   ScreenModel m = buildScreenModel(st);
   TEST_ASSERT_EQUAL(ScreenModel::Kind::Flights, m.kind);
   TEST_ASSERT_FALSE(m.stale);
@@ -619,6 +619,30 @@ void test_knob_steps_wrap_and_change_the_overview_key() {
   TEST_ASSERT_TRUE(before == buildScreenModel(st).contentKey());
 }
 
+void test_list_rows_show_routes_with_ident_fallback() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  RouteInfo r;
+  parseAdsbdbRoute(200, kAdsbdbFound, r);
+  st.routes[1] = &r;
+  ScreenModel m = buildScreenModel(st);
+  TEST_ASSERT_EQUAL_STRING("LHR", m.rows[1].origin.c_str());
+  TEST_ASSERT_EQUAL_STRING("NCE", m.rows[1].dest.c_str());
+  TEST_ASSERT_EQUAL_STRING("EC35", m.rows[1].type.c_str());  // details kept beside the route
+  TEST_ASSERT_EQUAL_STRING("", m.rows[0].origin.c_str());     // unknown: falls back to the ident
+  TEST_ASSERT_EQUAL_STRING("PIA758", m.rows[0].ident.c_str());
+  TEST_ASSERT_EQUAL_STRING("", m.originCode.c_str());         // the hero's own route is separate
+  TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Routes: adsbdb.com", m.credit.c_str());
+  const std::string withRoute = m.contentKey();
+  st.routes[1] = nullptr;
+  TEST_ASSERT_TRUE(withRoute != buildScreenModel(st).contentKey());
+
+  // The list window follows the highlight past the sixth row.
+  st.highlighted = 6;
+  TEST_ASSERT_EQUAL_INT(1, firstListed(st));
+  st.highlighted = 99;
+  TEST_ASSERT_EQUAL_INT(0, firstListed(st));
+}
+
 void test_format_helpers() {
   TEST_ASSERT_EQUAL_STRING("0", formatThousands(0).c_str());
   TEST_ASSERT_EQUAL_STRING("999", formatThousands(999).c_str());
@@ -662,6 +686,7 @@ int main(int, char**) {
   RUN_TEST(test_screen_highlight_and_trail);
   RUN_TEST(test_selection_follows_hex_until_aircraft_leaves);
   RUN_TEST(test_knob_steps_wrap_and_change_the_overview_key);
+  RUN_TEST(test_list_rows_show_routes_with_ident_fallback);
   RUN_TEST(test_format_helpers);
   return UNITY_END();
 }
