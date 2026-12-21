@@ -65,7 +65,7 @@ void fillTimes(ScreenModel& m, const FlightTimes* times) {
   m.heroArr = formatFlightTime("Arr", times->arrival);
   if (!m.heroDep.empty() || !m.heroArr.empty()) {
     if (!m.credit.empty()) m.credit += " | ";
-    m.credit += "Times: AirLabs";
+    m.credit += "Times: AirLabs (airport local)";
   }
 }
 

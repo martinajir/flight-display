@@ -5,51 +5,33 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
 
 namespace fd {
 namespace {
 
-constexpr int64_t kMaxEpoch = 253402300799LL;  // 9999-12-31
-
-// Parses "YYYY-MM-DD HH:MM" as UTC (days-from-civil, no libc time zone involved).
-int64_t parseUtc(const char* s) {
-  int y, mo, d, h, mi;
-  char tail;
-  if (!s || std::strlen(s) != 16 || std::sscanf(s, "%4d-%2d-%2d %2d:%2d%c", &y, &mo, &d, &h, &mi, &tail) != 5 ||
-      mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return 0;
-  y -= mo <= 2;
-  const int era = y / 400, yoe = y - era * 400;
-  const int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-  const int64_t days = era * 146097LL + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
-  return days * 86400 + h * 3600 + mi * 60;
+int64_t timestamp(JsonVariantConst field) {
+  const int64_t value = field.as<int64_t>();
+  return value > 0 && value <= 253402300799LL ? value : 0;
 }
 
-int64_t readTime(JsonVariantConst flight, const std::string& field) {
-  int64_t value = flight[field + "_ts"].as<int64_t>();
-  if (value <= 0) value = parseUtc(flight[field + "_utc"].as<const char*>());
-  return value > 0 && value <= kMaxEpoch ? value : 0;
+void readClock(JsonVariantConst field, char (&out)[6]) {
+  const char* dateTime = field | "";
+  if (std::strlen(dateTime) != 16 || dateTime[4] != '-' || dateTime[7] != '-' || dateTime[10] != ' ' ||
+      dateTime[13] != ':') return;
+  for (int i : {0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15}) {
+    if (dateTime[i] < '0' || dateTime[i] > '9') return;
+  }
+  if ((dateTime[11] - '0') * 10 + dateTime[12] - '0' > 23 || dateTime[14] > '5') return;
+  std::memcpy(out, dateTime + 11, 5);
 }
 
-FlightTime makeTime(JsonVariantConst flight, const char* prefix) {
-  const std::string p = prefix;
+FlightTime makeTime(JsonVariantConst flight, bool departure) {
   FlightTime time;
-  time.scheduled = readTime(flight, p + "_time");
-  time.estimated = readTime(flight, p + "_estimated");
-  time.actual = readTime(flight, p + "_actual");
-  time.delayMinutes = flight[p + "_delayed"].as<int>();
+  readClock(flight[departure ? "dep_time" : "arr_time"], time.scheduled);
+  readClock(flight[departure ? "dep_estimated" : "arr_estimated"], time.estimated);
+  readClock(flight[departure ? "dep_actual" : "arr_actual"], time.actual);
+  time.delayMinutes = flight[departure ? "dep_delayed" : "arr_delayed"].as<int>();
   return time;
-}
-
-void appendClock(std::string& line, int64_t epoch, const char* suffix, bool first) {
-  if (!epoch) return;
-  const time_t t = static_cast<time_t>(epoch);
-  struct tm local;
-  char clock[6];
-  if (!localtime_r(&t, &local) || !std::strftime(clock, sizeof(clock), "%H:%M", &local)) return;
-  line += first ? " " : "/";
-  line += clock;
-  line += suffix;
 }
 
 }  // namespace
@@ -72,19 +54,28 @@ TimesResult parseFlightTimes(int status, const char* json, FlightTimes& out) {
   if (status != 200 || !doc["error"].isNull()) return TimesResult::Error;
   const JsonVariantConst flight = doc["response"];
   if (!flight.is<JsonObjectConst>()) return TimesResult::Error;
-  out.departure = makeTime(flight, "dep");
-  out.arrival = makeTime(flight, "arr");
-  return out.departure.available() || out.arrival.available() ? TimesResult::Found : TimesResult::Missing;
+  out.departure = makeTime(flight, true);
+  out.arrival = makeTime(flight, false);
+  out.arrivalEpoch = timestamp(flight["arr_actual_ts"]);
+  if (!out.arrivalEpoch) out.arrivalEpoch = timestamp(flight["arr_estimated_ts"]);
+  if (!out.arrivalEpoch) out.arrivalEpoch = timestamp(flight["arr_time_ts"]);
+  if (out.departure.available() || out.arrival.available()) return TimesResult::Found;
+  out.arrivalEpoch = 0;
+  return TimesResult::Missing;
 }
 
 std::string formatFlightTime(const char* label, const FlightTime& time) {
   if (!time.available()) return {};
   std::string line = label;
-  const size_t bare = line.size();
-  appendClock(line, time.scheduled, "", true);
-  if (time.estimated / 60 != time.actual / 60) appendClock(line, time.estimated, "e", line.size() == bare);
-  appendClock(line, time.actual, "a", line.size() == bare);
-  if (line.size() == bare) return {};
+  auto append = [&](const char* clock, const char* suffix) {
+    if (!*clock) return;
+    line += line.size() == std::strlen(label) ? " " : "/";
+    line += clock;
+    line += suffix;
+  };
+  append(time.scheduled, "");
+  if (std::strcmp(time.estimated, time.actual) != 0) append(time.estimated, "e");
+  append(time.actual, "a");
   if (time.delayMinutes > 0) line += " +" + std::to_string(time.delayMinutes) + "m";
   return line;
 }
@@ -116,7 +107,7 @@ void FlightTimesCache::record(const char* callsign, int64_t now, const FlightTim
   }
   std::snprintf(slot->callsign, sizeof(slot->callsign), "%s", callsign);
   slot->times = times;
-  const int64_t arrival = times.arrival.latest();
+  const int64_t arrival = times.arrivalEpoch;
   slot->expires = now + (arrival > now ? std::clamp<int64_t>(arrival - now, 30 * 60, 12 * 3600) : 6 * 3600);
 }
 

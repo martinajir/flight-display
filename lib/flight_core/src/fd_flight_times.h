@@ -6,21 +6,18 @@
 namespace fd {
 
 struct FlightTime {
-  int64_t scheduled = 0, estimated = 0, actual = 0;  // Unix timestamps, 0 = unknown
+  char scheduled[6] = "", estimated[6] = "", actual[6] = "";  // airport-local HH:MM
   int delayMinutes = 0;
-  bool available() const { return scheduled || estimated || actual; }
-  int64_t latest() const { return actual ? actual : estimated ? estimated : scheduled; }
+  bool available() const { return scheduled[0] || estimated[0] || actual[0]; }
 };
 
 struct FlightTimes {
   FlightTime departure, arrival;
+  int64_t arrivalEpoch = 0;  // optional Unix timestamp, used only for cache expiry
 };
 
 enum class TimesResult { Found, Missing, Error, MinuteLimit, HourLimit, MonthLimit };
-// Reads only UTC-based fields (*_ts, else *_utc); airport-local strings are ignored
-// because their offset is unknown.
 TimesResult parseFlightTimes(int status, const char* json, FlightTimes& out);
-// Formats in the process time zone (TZ_INFO on the device), e.g. "Dep 13:50/14:05e +15m".
 std::string formatFlightTime(const char* label, const FlightTime& time);
 
 class FlightTimesCache {
