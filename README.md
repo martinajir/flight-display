@@ -98,7 +98,7 @@ redraw. Refreshes are partial except for the periodic full refresh.
   traffic about once per poll (30 s). The overview also redraws when the highlighted row
   or selected plane's heading changes, independently of radar positions.
 - Beneath the radar is a basemap of your area: coastline, major rivers and large water
-  areas (Thames banks, reservoirs) as solid lines, motorways dotted, and airports as small
+  areas (wide river banks, lakes, reservoirs) as solid lines, motorways dotted, and airports as small
   diamonds with their IATA code. Airfields with only an ICAO code are shown only where there
   is no IATA airport in range. Major rivers are named rivers at least one radar radius long
   within the radar. Trunk roads are left out because they cluttered the radar at 30 km.
@@ -148,10 +148,10 @@ pio device monitor -e crowpanel --port COM5   # 115200 baud; Ctrl+C to exit
 `scripts/basemap.py` runs before each `crowpanel` build. It reads `HOME_LAT`, `HOME_LON`
 and `RADIUS_KM` from `include/secrets.h` (the radius falls back to `include/config.h`), and
 the first time it sees a location it asks the public Overpass API for that circle (one
-query, typically 10-20 MB and about a minute for a 30 km radius around London). It then
+query, typically 10-20 MB and about a minute for a 30 km radius over a large city). It then
 clips the data to the radar, merges dual carriageways and river banks, simplifies the lines
 to under a pixel, and writes the result to `.pio/basemap/include/basemap_data.h`
-(about 10 KB of flash for London at 30 km). The response and the generated header are cached
+(about 10 KB of flash for a large city at 30 km). The response and the generated header are cached
 in `.pio/basemap` by location, so later builds do not fetch again; changing the location or
 radius fetches once more. Neither is committed, since they reveal your location.
 

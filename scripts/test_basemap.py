@@ -10,7 +10,7 @@ import basemap
 
 class BasemapTest(unittest.TestCase):
     def test_projection_matches_aircraft_radar(self):
-        # London City Airport from central London on a 15 km radar of radius 130 px.
+        # A point about 12.7 km east of home on a 15 km radar of radius 130 px.
         x, y = basemap.project(51.5074, -0.1278, 51.5053, 0.0553, 15)
         self.assertAlmostEqual(x, 110, delta=0.5)
         self.assertAlmostEqual(y, 2, delta=0.5)
