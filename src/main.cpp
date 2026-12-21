@@ -1,6 +1,5 @@
 #include <Arduino.h>
 
-#include <atomic>
 #include <string>
 
 #include "config.h"
@@ -10,6 +9,7 @@
 #include "fd_route.h"
 #include "fd_scheduler.h"
 #include "fd_screen_model.h"
+#include "fd_trail.h"
 #include "net.h"
 #include "pins.h"
 
@@ -28,6 +28,7 @@ fd::RouteCache routeCache;
 // adsbdb: at most one lookup per 2 s, backoff from 2 min (or Retry-After) on failures.
 fd::SourceGate routeGate(2000, 120000, 1800000);
 fd::AppStatus status;
+fd::TrailStore trails;  // built from each successful poll; no extra requests
 
 char adsbFiUrl[128];
 char adsbLolUrl[128];
@@ -39,39 +40,26 @@ uint64_t lastDrawMs = 0;
 
 uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
-// Turning the rotary knob up/down steps to the next/previous view. Each direction is a
-// separate active-low contact that closes briefly per detent. The interrupts latch turns
-// made while a fetch is blocking the loop. Each pin is debounced on its own, so quick turns
-// and direction changes all count: a closure counts once, only after the line has been
-// quiet for kDebounceMs, and the pin re-arms only after it has been seen released. Bounce
-// on press or release therefore never adds a second step.
-enum View { kOverview, kMap, kViewCount };
-const char* const kViewNames[kViewCount] = {"overview", "map"};
+// The MENU button (bottom, active-low) toggles overview <-> radar map. The interrupt latches
+// presses made while a fetch is blocking the loop. A press counts once, only after the line
+// has been quiet for kDebounceMs, and the button re-arms only after it has been seen
+// released, so contact bounce on press or release never toggles twice.
 constexpr uint32_t kDebounceMs = 40;
-std::atomic<int> pendingSteps{0};  // +1 per up detent, -1 per down detent
+volatile bool menuPressed = false;
+volatile bool menuArmed = true;
+volatile uint32_t menuLastEdgeMs = 0;
+bool mapView = false;
 
-struct KnobPin {
-  uint8_t pin;
-  int step;
-  volatile uint32_t lastEdgeMs;
-  volatile bool armed;
-};
-KnobPin knobUp{ROTARY_UP, +1, 0, true};
-KnobPin knobDown{ROTARY_DOWN, -1, 0, true};
-int view = kOverview;
-
-void IRAM_ATTR onKnobEdge(KnobPin& k) {
+void IRAM_ATTR onMenuEdge() {
   const uint32_t now = millis();
-  if (digitalRead(k.pin) == HIGH) {
-    k.armed = true;
-  } else if (k.armed && now - k.lastEdgeMs > kDebounceMs) {
-    k.armed = false;
-    pendingSteps += k.step;
+  if (digitalRead(BTN_MENU) == HIGH) {
+    menuArmed = true;
+  } else if (menuArmed && now - menuLastEdgeMs > kDebounceMs) {
+    menuArmed = false;
+    menuPressed = true;
   }
-  k.lastEdgeMs = now;
+  menuLastEdgeMs = now;
 }
-void IRAM_ATTR onUpEdge() { onKnobEdge(knobUp); }
-void IRAM_ATTR onDownEdge() { onKnobEdge(knobDown); }
 
 void fetchAircraft(fd::DataSource src) {
   static fd::NearbyList list;  // ~4 KB: keep it off the loop task's stack
@@ -108,8 +96,9 @@ void fetchAircraft(fd::DataSource src) {
   status.snapshotMs = now;
   net::localHHMM(status.snapshotTime);
   status.lastError[0] = '\0';
-  if (list.count > 0) {
-    fd::copyUtf8(status.lastSeenCallsign, sizeof(status.lastSeenCallsign), fd::displayIdent(list.items[0]));
+  trails.update(list, now);
+  if (const fd::Aircraft* hero = fd::heroAircraft(status)) {
+    fd::copyUtf8(status.lastSeenCallsign, sizeof(status.lastSeenCallsign), fd::displayIdent(*hero));
     memcpy(status.lastSeenTime, status.snapshotTime, sizeof(status.lastSeenTime));
   }
   Serial.printf("[fetch] %s: %d raw, %d in %.1f km (ground %d, no-pos %d, stale %d, outside %d)\n",
@@ -123,11 +112,12 @@ void fetchAircraft(fd::DataSource src) {
   }
 }
 
-// Best-effort route for the closest aircraft only; cached (hits and misses).
+// Best-effort route for the hero only; cached (hits and misses).
 void updateHeroRoute() {
   status.heroRoute = nullptr;
-  if (status.snapshot.count == 0) return;
-  const char* cs = status.snapshot.items[0].callsign;
+  const fd::Aircraft* hero = fd::heroAircraft(status);
+  if (!hero) return;
+  const char* cs = hero->callsign;
   if (!*cs) return;
   const uint64_t now = nowMs();
   status.heroRoute = routeCache.find(cs, now);
@@ -163,8 +153,9 @@ void maybeRedraw() {
   const uint64_t now = nowMs();
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
+  const fd::Aircraft* hero = fd::heroAircraft(status);
+  status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
   const fd::ScreenModel model = fd::buildScreenModel(status);
-  const bool mapView = view == kMap;
   std::string key = model.contentKey(mapView);
   if (key == lastDrawnKey && lastDrawMs != 0 && now - lastDrawMs < kMinRedrawMs) return;
   display::render(model, mapView);
@@ -193,10 +184,8 @@ void setup() {
                 static_cast<double>(RADIUS_KM), nm, static_cast<unsigned>(POLL_INTERVAL_S),
                 static_cast<unsigned long>(planner.fallbackMinIntervalMs() / 1000));
 
-  pinMode(ROTARY_UP, INPUT_PULLUP);
-  pinMode(ROTARY_DOWN, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(ROTARY_UP), onUpEdge, CHANGE);
-  attachInterrupt(digitalPinToInterrupt(ROTARY_DOWN), onDownEdge, CHANGE);
+  pinMode(BTN_MENU, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BTN_MENU), onMenuEdge, CHANGE);
 
   display::begin();
   maybeRedraw();
@@ -204,12 +193,11 @@ void setup() {
 }
 
 void loop() {
-  const int steps = pendingSteps.exchange(0);
-  if (steps != 0) {
-    view = ((view + steps) % kViewCount + kViewCount) % kViewCount;
-    Serial.printf("[ui] knob %s x%d -> %s view\n", steps > 0 ? "up" : "down", steps > 0 ? steps : -steps,
-                  kViewNames[view]);
-    maybeRedraw();  // before any fetch, so the turn feels prompt
+  if (menuPressed) {
+    menuPressed = false;
+    mapView = !mapView;
+    Serial.printf("[ui] menu -> %s view\n", mapView ? "map" : "overview");
+    maybeRedraw();  // before any fetch, so the press feels prompt
   }
   net::maintain();
   if (net::wifiConnected()) {
@@ -220,5 +208,5 @@ void loop() {
     }
   }
   maybeRedraw();
-  for (int i = 0; i < 25 && pendingSteps == 0; ++i) delay(10);
+  for (int i = 0; i < 25 && !menuPressed; ++i) delay(10);
 }

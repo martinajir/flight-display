@@ -9,6 +9,7 @@
 #include "fd_route.h"
 #include "fd_scheduler.h"
 #include "fd_screen_model.h"
+#include "fd_trail.h"
 
 using namespace fd;
 
@@ -490,6 +491,88 @@ void test_plane_icon_rotates_with_track() {
   TEST_ASSERT_EQUAL_INT(-t[2].a.dx, t[2].b.dy);
 }
 
+// One aircraft per hex at the given distance (bearing 90), in list order.
+void setAircraft(NearbyList& list, std::initializer_list<const char*> hexes, double distKm) {
+  list.clear();
+  for (const char* hex : hexes) {
+    Aircraft& a = list.items[list.count++];
+    a = Aircraft();
+    std::strcpy(a.hex, hex);
+    a.distanceKm = distKm;
+    a.bearingDeg = 90;
+  }
+}
+
+void test_trail_keeps_recent_positions_oldest_first() {
+  static NearbyList list;
+  TrailStore trails;
+  for (int i = 0; i < kTrailPoints + 3; ++i) {
+    setAircraft(list, {"abc123"}, i);
+    trails.update(list, i * 30000ULL);
+  }
+  trails.update(list, 450000);  // same position again: not a new point
+  const Trail* t = trails.find("abc123");
+  TEST_ASSERT_NOT_NULL(t);
+  TEST_ASSERT_EQUAL_INT(kTrailPoints, t->count);
+  TEST_ASSERT_EQUAL_FLOAT(3, t->points[0].distanceKm);  // the 3 oldest were dropped
+  TEST_ASSERT_EQUAL_FLOAT(kTrailPoints + 2, t->points[kTrailPoints - 1].distanceKm);
+  TEST_ASSERT_NULL(trails.find("ffffff"));
+  TEST_ASSERT_NULL(trails.find(""));
+}
+
+void test_trail_expires_and_reuses_slots() {
+  static NearbyList list;
+  TrailStore trails(60000);
+  setAircraft(list, {"old001"}, 5);
+  trails.update(list, 0);
+  setAircraft(list, {"new001"}, 5);
+  trails.update(list, 30000);
+  TEST_ASSERT_NOT_NULL(trails.find("old001"));  // unseen, but not for long
+  trails.update(list, 70000);
+  TEST_ASSERT_NULL(trails.find("old001"));  // expired
+
+  // When every slot is taken, a newcomer replaces the least recently seen aircraft,
+  // never one in the current snapshot.
+  static char hexes[kMaxAircraft][8];
+  list.clear();
+  for (int i = 0; i < kMaxAircraft; ++i) {
+    std::snprintf(hexes[i], sizeof(hexes[i]), "a%05d", i);
+    Aircraft& a = list.items[list.count++];
+    a = Aircraft();
+    std::strcpy(a.hex, hexes[i]);
+    a.distanceKm = 1;
+  }
+  trails.update(list, 80000);  // new001 (seen at 70000) is now the least recent
+  TEST_ASSERT_NULL(trails.find("new001"));
+  std::strcpy(list.items[0].hex, "b00000");  // a00000 leaves, b00000 arrives
+  list.items[1].distanceKm = 2;
+  trails.update(list, 90000);
+  TEST_ASSERT_NULL(trails.find("a00000"));
+  TEST_ASSERT_EQUAL_INT(1, trails.find("b00000")->count);
+  TEST_ASSERT_EQUAL_INT(2, trails.find(hexes[1])->count);  // history kept
+}
+
+void test_screen_highlight_and_trail() {
+  AppStatus st = statusWithSnapshot(kMixedResponse);
+  TrailStore trails;
+  trails.update(st.snapshot, 0);
+  st.heroTrail = trails.find(heroAircraft(st)->hex);
+  ScreenModel m = buildScreenModel(st);
+  TEST_ASSERT_EQUAL_INT(0, m.highlight);  // nearest by default
+  TEST_ASSERT_EQUAL_INT(1, m.trailCount);
+  TEST_ASSERT_EQUAL_FLOAT(m.blips[0].distanceKm, m.trail[0].distanceKm);
+
+  st.highlighted = 1;
+  m = buildScreenModel(st);
+  TEST_ASSERT_EQUAL_INT(1, m.highlight);
+  TEST_ASSERT_EQUAL_STRING("G-HELI", m.heroIdent.c_str());
+  TEST_ASSERT_EQUAL_STRING("PIA758", m.rows[0].ident.c_str());  // the list skips the hero
+  TEST_ASSERT_EQUAL_INT(5, m.rowCount);
+
+  st.highlighted = 99;  // out of range: back to the nearest
+  TEST_ASSERT_EQUAL_STRING("PIA758", buildScreenModel(st).heroIdent.c_str());
+}
+
 void test_format_helpers() {
   TEST_ASSERT_EQUAL_STRING("0", formatThousands(0).c_str());
   TEST_ASSERT_EQUAL_STRING("999", formatThousands(999).c_str());
@@ -528,6 +611,9 @@ int main(int, char**) {
   RUN_TEST(test_radar_offset_north_up_and_clamped);
   RUN_TEST(test_radar_matches_parsed_aircraft_position);
   RUN_TEST(test_plane_icon_rotates_with_track);
+  RUN_TEST(test_trail_keeps_recent_positions_oldest_first);
+  RUN_TEST(test_trail_expires_and_reuses_slots);
+  RUN_TEST(test_screen_highlight_and_trail);
   RUN_TEST(test_format_helpers);
   return UNITY_END();
 }

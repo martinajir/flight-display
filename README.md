@@ -4,7 +4,8 @@ Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-pa
 (792×272, black/white). The closest aircraft gets a detailed panel (callsign, airline and
 route if known, type/registration, altitude, speed, distance and direction), with a small
 plane icon pointing along its track. Up to five more are listed beside it, nearest first.
-Turn the rotary knob to switch to a **radar map** of every aircraft within the radius.
+Press the **MENU** button (the bottom button) to switch to a **radar map** of every aircraft
+within the radius, with the closest one's recent flight path.
 
 ## Hardware
 
@@ -55,11 +56,10 @@ The APIs take a whole number of nautical miles, so the firmware queries
 
 ### Radar map
 
-Turn the rotary knob one step up (GPIO6) for the next view or down (GPIO4) for the previous
-one. With two views, either direction switches between the overview and the radar map; pressing
-the knob does nothing. The display redraws within a moment of the turn, using a partial refresh
-(the full refresh every 20 updates still applies). It always starts on the overview after a
-reset.
+Press **MENU** (the bottom button, GPIO2) to switch between the overview and the radar map.
+The rotary knob and the EXIT button do nothing. The display redraws within a moment of the
+press, using a partial refresh (the full refresh every 20 updates still applies). It always
+starts on the overview after a reset.
 
 - North is up. Your location is the cross in the centre. The rings mark half the radius
   and the full radius, and each is labelled (e.g. `7.5 km` and `15 km`).
@@ -67,14 +67,20 @@ reset.
   track, placed by its bearing and distance from you. An aircraft with no track reported
   is a small ringed dot.
 - The closest aircraft is larger and circled. Its callsign, route, type, altitude, speed,
-  distance and direction are in the panel on the right.
+  distance and direction are in a compact panel on the right.
+- Its flight path is drawn under the planes as dots joined by a dotted line: one dot per
+  poll in which it moved, up to the last 12 (about 6 minutes at 30 s polls). The path is
+  built on the board from each successful poll, so it starts empty after a reset and only
+  covers the time the aircraft has been within the radius. Paths of aircraft not seen for
+  5 minutes are dropped.
+- The STALE banner and footer span only the panel, leaving the radar the full height.
 - While the map is showing it redraws whenever an aircraft moves by about a pixel, so with
   traffic about once per poll (30 s). The overview only redraws when its text or the
   closest plane's heading changes.
-- The map uses only the data already fetched. It has no map tiles and makes no extra web
-  requests.
+- The map uses only the data already fetched. It has no map tiles or background map and
+  makes no extra web requests.
 
-Out of scope: the other buttons and the knob click, battery/deep sleep, aircraft silhouettes, OTA.
+Out of scope: the rotary knob, the EXIT button, battery/deep sleep, aircraft silhouettes, OTA.
 
 ## Setup (Windows)
 
@@ -123,10 +129,11 @@ again. Press **RESET** after flashing.
 4. The panel shows the closest aircraft on the left and the others on the right. The
    footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
    nearby it shows **Clear skies**.
-5. Turn the rotary knob one step. The log shows `[ui] knob up x1 -> map view` (or `knob down x1`)
-   and the panel switches to the radar. Check that the aircraft sit in the right direction
-   from you (north up, east to the right) and that each plane points the way it is flying.
-   Turn one more step for `[ui] knob ... x1 -> overview view`.
+5. Press **MENU** (the bottom button). The log shows `[ui] menu -> map view` and the panel
+   switches to the radar. Check that the aircraft sit in the right direction from you
+   (north up, east to the right) and that each plane points the way it is flying. After a
+   few polls a dotted path trails behind the circled plane. Press again for
+   `[ui] menu -> overview view`.
 6. Unplug the router or block the APIs: after about 2 minutes a black **STALE** banner
    appears over the last data. If adsb.fi fails while the network is up, the log shows
    `adsb.lol` fetches, at most once per 216 s by default.
@@ -138,10 +145,11 @@ again. Press **RESET** after flashing.
   reach the server, so check internet access.
 - `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): the TLS
   handshake failed. This is often a captive portal or a network that blocks the site.
-- Turning the knob does nothing: check whether the log shows `[ui] knob ...`. Each detent
-  should log one step (`x1`); turns made during a fetch are combined into one line (`x2`, ...),
-  and an up and a down that cancel out log nothing. If one detent logs two steps, or quick
-  detents are missed, adjust `kDebounceMs` (40 ms) in `src/main.cpp`.
+- Pressing MENU does nothing: check whether the log shows `[ui] menu ...`. Each press
+  should log exactly one line. If one press switches twice, or quick presses are missed,
+  adjust `kDebounceMs` (40 ms) in `src/main.cpp`.
+- The flight path only grows while the circled aircraft keeps reporting new positions;
+  a hovering or slow aircraft may show just a dot or two.
 - Some ghosting of the previous view after switching is normal with partial refresh; the
   periodic full refresh clears it.
 - `[E][WiFiClient.cpp:...] setSocketOption(): fail on 0, errno: 9` is a harmless log line
@@ -150,7 +158,7 @@ again. Press **RESET** after flashing.
 ## Tests
 
 Hardware-independent logic (parsing, geography, filtering, route cache, rate limiting,
-screen model, radar projection and plane icon rotation) lives in `lib/flight_core` and has host unit tests:
+screen model, radar projection, plane icon rotation and flight-path trails) lives in `lib/flight_core` and has host unit tests:
 
 ```powershell
 pio test -e native

@@ -74,7 +74,7 @@ std::string ScreenModel::contentKey(bool mapView) const {
   };
   k += static_cast<char>('0' + static_cast<int>(kind));
   k += stale ? 'S' : 'F';
-  if (blipCount > 0) k += std::to_string(blips[0].trackDeg);  // overview plane icon
+  if (blipCount > 0) k += std::to_string(blips[highlight].trackDeg);  // hero plane icon
   for (const std::string* s : {&headline, &detail, &heroIdent, &heroAirline, &originCode, &originCity, &destCode,
                                &destCity, &heroAircraft, &heroAlt, &heroSpeed, &heroDist, &heroDir, &listHeader,
                                &banner, &credit}) {
@@ -88,6 +88,7 @@ std::string ScreenModel::contentKey(bool mapView) const {
   }
   if (mapView) {
     k += 'M';
+    k += std::to_string(highlight) + "/" + std::to_string(trailCount);
     // Roughly one-pixel resolution on the radar.
     for (int i = 0; i < blipCount; ++i) {
       const MapBlip& b = blips[i];
@@ -96,6 +97,12 @@ std::string ScreenModel::contentKey(bool mapView) const {
     }
   }
   return k;
+}
+
+const Aircraft* heroAircraft(const AppStatus& st) {
+  const NearbyList& list = st.snapshot;
+  if (list.count == 0) return nullptr;
+  return &list.items[st.highlighted >= 0 && st.highlighted < list.count ? st.highlighted : 0];
 }
 
 ScreenModel buildScreenModel(const AppStatus& st) {
@@ -156,7 +163,8 @@ ScreenModel buildScreenModel(const AppStatus& st) {
   }
 
   m.kind = ScreenModel::Kind::Flights;
-  const Aircraft& hero = list.items[0];
+  const Aircraft& hero = *heroAircraft(st);
+  m.highlight = static_cast<int>(&hero - list.items);
   m.heroIdent = displayIdent(hero);
   if (st.heroRoute) {
     m.heroAirline = st.heroRoute->airline;
@@ -195,7 +203,8 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     std::snprintf(header, sizeof(header), "%d aircraft within %s", list.totalInRadius, radius.c_str());
   }
   m.listHeader = header;
-  for (int i = 1; i < list.count && m.rowCount < kMaxListed - 1; ++i) {
+  for (int i = 0; i < list.count && m.rowCount < kMaxListed - 1; ++i) {
+    if (i == m.highlight) continue;
     const Aircraft& ac = list.items[i];
     ScreenRow& r = m.rows[m.rowCount++];
     r.ident = displayIdent(ac);
@@ -209,6 +218,10 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     b.distanceKm = static_cast<float>(list.items[i].distanceKm);
     b.bearingDeg = static_cast<float>(list.items[i].bearingDeg);
     b.trackDeg = roundedTrack(list.items[i]);
+  }
+  if (st.heroTrail) {
+    m.trailCount = st.heroTrail->count;
+    for (int i = 0; i < m.trailCount; ++i) m.trail[i] = st.heroTrail->points[i];
   }
   return m;
 }
