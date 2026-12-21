@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "fd_geo.h"
-
 namespace fd {
 
 namespace {
@@ -20,13 +18,6 @@ Offset radarOffset(double distanceKm, double bearingDeg, double radiusKm, int ra
   o.dx = static_cast<int>(std::lround(r * radiusPx * std::sin(rad)));
   o.dy = static_cast<int>(std::lround(-r * radiusPx * std::cos(rad)));
   return o;
-}
-
-MapPoint projectMapPoint(double homeLat, double homeLon, double lat, double lon,
-                         double radiusKm, int radiusPx) {
-  const double r = distanceKm(homeLat, homeLon, lat, lon) / radiusKm * radiusPx;
-  const double rad = bearingDeg(homeLat, homeLon, lat, lon) * kPi / 180.0;
-  return {r * std::sin(rad), -r * std::cos(rad)};
 }
 
 bool clipMapSegment(MapPoint& a, MapPoint& b, double radiusPx) {

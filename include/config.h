@@ -18,7 +18,7 @@
 #endif
 
 #ifndef SHOW_BASEMAP
-#define SHOW_BASEMAP 1  // offline London geography beneath the radar
+#define SHOW_BASEMAP 1  // OpenStreetMap basemap generated at build time (scripts/basemap.py)
 #endif
 
 #ifndef POLL_INTERVAL_S

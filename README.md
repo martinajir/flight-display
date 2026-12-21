@@ -97,18 +97,19 @@ redraw. Refreshes are partial except for the periodic full refresh.
 - While the map is showing it redraws whenever an aircraft moves by about a pixel, so with
   traffic about once per poll (30 s). The overview also redraws when the highlighted row
   or selected plane's heading changes, independently of radar positions.
-- Around London, a solid Thames and dotted M25 orbital (including the Dartford Crossing)
-  provide context beneath the radar. Small diamonds mark Heathrow (`LHR`), London City
-  (`LCY`), Gatwick (`LGW`), Stansted (`STN`) and Luton (`LTN`). Only geometry within the
-  configured radius is drawn; airport labels are omitted if they will not fit inside the
-  circle. The basemap is built into the firmware and makes no web requests. Set
-  `SHOW_BASEMAP` to `0` in `include/secrets.h` to hide it.
-- Basemap data: simplified [Thames](https://www.openstreetmap.org/relation/2263653),
-  [M25](https://www.openstreetmap.org/relation/106164) and
-  [Dartford Crossing](https://www.openstreetmap.org/relation/3929584) geometry
-  &copy; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available
-  under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Airport coordinates are
-  from [OurAirports](https://ourairports.com/data/), released into the public domain.
+- Beneath the radar is a basemap of your area: coastline, major rivers and large water
+  areas (Thames banks, reservoirs) as solid lines, motorways dotted, and airports as small
+  diamonds with their IATA code. Airfields with only an ICAO code are shown only where there
+  is no IATA airport in range. Major rivers are named rivers at least one radar radius long
+  within the radar. Trunk roads are left out because they cluttered the radar at 30 km.
+  Airport labels are omitted if they would not fit inside the circle.
+- The basemap is generated at build time for your `HOME_LAT`, `HOME_LON` and `RADIUS_KM`
+  (see "Build-time basemap"); the board makes no map requests. Set `SHOW_BASEMAP` to `0`
+  in `include/secrets.h` to hide it and skip the fetch.
+- Basemap data &copy; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+  available under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), fetched via
+  the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API). The radar footer
+  shows "© OpenStreetMap contributors" when the map is drawn.
 
 Out of scope: battery/deep sleep, aircraft silhouettes, OTA.
 
@@ -141,6 +142,22 @@ pio device list                               # find the board's COM port (e.g. 
 pio run -e crowpanel -t upload --upload-port COM5
 pio device monitor -e crowpanel --port COM5   # 115200 baud; Ctrl+C to exit
 ```
+
+### Build-time basemap
+
+`scripts/basemap.py` runs before each `crowpanel` build. It reads `HOME_LAT`, `HOME_LON`
+and `RADIUS_KM` from `include/secrets.h` (the radius falls back to `include/config.h`), and
+the first time it sees a location it asks the public Overpass API for that circle (one
+query, typically 10-20 MB and about a minute for a 30 km radius around London). It then
+clips the data to the radar, merges dual carriageways and river banks, simplifies the lines
+to under a pixel, and writes the result to `.pio/basemap/include/basemap_data.h`
+(about 10 KB of flash for London at 30 km). The response and the generated header are cached
+in `.pio/basemap` by location, so later builds do not fetch again; changing the location or
+radius fetches once more. Neither is committed, since they reveal your location.
+
+If the fetch fails (offline, or Overpass busy: `HTTP Error 502`), the build still succeeds
+with an empty map and the log shows `basemap: WARNING: ...`; the next build tries again.
+Delete `.pio/basemap` to force a fresh download.
 
 If the upload can't connect: hold **BOOT**, tap **RESET**, release **BOOT**, then upload
 again. Press **RESET** after flashing.
@@ -202,6 +219,12 @@ pio test -e native
 
 This needs a host C++17 compiler (`gcc`/`g++` on PATH, e.g. from MSYS2 or WinLibs).
 
+The basemap generator's projection, clipping and simplification have Python tests:
+
+```powershell
+%USERPROFILE%\.platformio\penv\Scripts\python.exe -m unittest discover -s scripts
+```
+
 ## Layout
 
 ```
@@ -211,6 +234,7 @@ include/pins.h             CrowPanel pin map
 src/main.cpp               setup/loop: polling, fallback, route lookup, redraw decisions
 src/net.*                  Wi-Fi, NTP, HTTPS GET (encrypted, certificates not verified)
 src/display.*              GxEPD2 + U8g2 rendering
+scripts/basemap.py         build-time OpenStreetMap basemap generator (+ test_basemap.py)
 lib/flight_core/           portable logic (unit tested)
 test/test_core/            native unit tests
 ```

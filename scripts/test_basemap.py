@@ -1,0 +1,50 @@
+"""Tests for the basemap generator: python -m unittest discover -s scripts"""
+
+import math
+import os
+import tempfile
+import unittest
+
+import basemap
+
+
+class BasemapTest(unittest.TestCase):
+    def test_projection_matches_aircraft_radar(self):
+        # London City Airport from central London on a 15 km radar of radius 130 px.
+        x, y = basemap.project(51.5074, -0.1278, 51.5053, 0.0553, 15)
+        self.assertAlmostEqual(x, 110, delta=0.5)
+        self.assertAlmostEqual(y, 2, delta=0.5)
+
+    def test_clip_cuts_at_the_ring_and_skips_misses(self):
+        pieces = basemap.clip_polyline([(-200, 30), (200, 30), (200, 100), (0, 100)], 50)
+        self.assertEqual(len(pieces), 1)
+        (ax, ay), (bx, by) = pieces[0]
+        self.assertAlmostEqual(ax, -40)
+        self.assertAlmostEqual(bx, 40)
+        self.assertEqual(basemap.clip_polyline([(-90, 0), (-60, 0)], 50), [])
+        # Leaving and re-entering the disk gives two pieces.
+        self.assertEqual(len(basemap.clip_polyline([(0, -10), (0, -80), (10, -80), (10, -10)], 50)), 2)
+
+    def test_simplify_keeps_only_visible_bends(self):
+        line = [(i * 0.5, 0.1 * math.sin(i)) for i in range(40)] + [(20, 10)]
+        self.assertEqual(basemap.simplify(line, 0.7), [line[0], line[-2], line[-1]])
+
+    def test_second_carriageway_is_dropped(self):
+        node = lambda x, y: {"lat": 51.5 - y / 1000, "lon": x / 1000}
+        way = lambda dy: {"type": "way", "tags": {"highway": "motorway"},
+                          "geometry": [node(-30, dy), node(30, dy)]}
+        lines, _ = basemap.build_map([way(0), way(0.03)], 51.5, 0, 15)
+        self.assertEqual(len(lines), 1)
+
+    def test_reads_location_with_config_radius_fallback(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "include"))
+            with open(os.path.join(root, "include", "secrets.h"), "w") as f:
+                f.write("#define HOME_LAT 51.5  // home\n#define HOME_LON -0.12\n// #define RADIUS_KM 99\n")
+            with open(os.path.join(root, "include", "config.h"), "w") as f:
+                f.write("#ifndef RADIUS_KM\n#define RADIUS_KM 15.0  // km\n#endif\n")
+            self.assertEqual(basemap.read_location(root), (51.5, -0.12, 15.0))
+
+
+if __name__ == "__main__":
+    unittest.main()

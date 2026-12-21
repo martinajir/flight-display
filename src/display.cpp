@@ -12,7 +12,7 @@
 #include "pins.h"
 
 #if SHOW_BASEMAP
-#include "london_map.h"
+#include "basemap_data.h"
 #endif
 
 namespace display {
@@ -193,22 +193,26 @@ fd::Offset radarPoint(float distanceKm, float bearingDeg, double radiusKm) {
 }
 
 #if SHOW_BASEMAP
+static_assert(basemap::kRadiusPx == kRadarR, "scripts/basemap.py RADIUS_PX must match kRadarR");
+// The generated map is only valid for the location and radius it was built for.
+constexpr bool kBasemapMatches = basemap::kHomeLat == HOME_LAT && basemap::kHomeLon == HOME_LON &&
+                                 basemap::kRadiusKm == RADIUS_KM;
+
 bool inRadar(int x, int y, int radius = kRadarR) {
   return x * x + y * y <= radius * radius;
 }
 
-fd::MapPoint projectMap(london_map::Location p, double radiusKm) {
-  return fd::projectMapPoint(HOME_LAT, HOME_LON, p.lat, p.lon, radiusKm, kRadarR);
+fd::MapPoint mapPoint(basemap::Point p) {
+  return {static_cast<double>(p.x) / basemap::kSubpixels, static_cast<double>(p.y) / basemap::kSubpixels};
 }
 
-template <size_t N>
-bool drawMapLine(const london_map::Location (&points)[N], double radiusKm, int spacing) {
+// Water solid, motorways dotted.
+bool drawMapLine(const basemap::Line& line) {
+  const int spacing = line.kind == basemap::kWater ? 1 : 3;
   bool drawn = false;
   int phase = 0;
-  fd::MapPoint previous = projectMap(points[0], radiusKm);
-  for (size_t i = 1; i < N; ++i) {
-    fd::MapPoint a = previous, b = projectMap(points[i], radiusKm);
-    previous = b;
+  for (size_t i = line.start + 1; i < static_cast<size_t>(line.start) + line.count; ++i) {
+    fd::MapPoint a = mapPoint(basemap::kPoints[i - 1]), b = mapPoint(basemap::kPoints[i]);
     if (!fd::clipMapSegment(a, b, kRadarR)) continue;
     const double dx = b.x - a.x, dy = b.y - a.y;
     const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::abs(dx), std::abs(dy)))));
@@ -226,15 +230,17 @@ bool drawMapLine(const london_map::Location (&points)[N], double radiusKm, int s
   return drawn;
 }
 
-bool drawLondonMap(double radiusKm) {
-  if (!(radiusKm > 0) || !std::isfinite(radiusKm)) return false;
-  bool drawn = drawMapLine(london_map::kM25, radiusKm, 4);
-  if (drawMapLine(london_map::kThames, radiusKm, 1)) drawn = true;
+bool drawBasemap() {
+  if (!kBasemapMatches) return false;
+  bool drawn = false;
+  for (size_t i = 0; i < basemap::kLineCount; ++i) {
+    if (drawMapLine(basemap::kLines[i])) drawn = true;
+  }
 
   u8g2.setFont(u8g2_font_helvR08_tf);
-  for (const auto& airport : london_map::kAirports) {
-    const fd::MapPoint p = projectMap(airport.location, radiusKm);
-    if (p.x * p.x + p.y * p.y > kRadarR * kRadarR) continue;
+  for (size_t i = 0; i < basemap::kAirportCount; ++i) {
+    const basemap::Airport& airport = basemap::kAirports[i];
+    const fd::MapPoint p = mapPoint(airport.at);
     const int x = std::lround(p.x), y = std::lround(p.y);
     for (int dy = -2; dy <= 2; ++dy) {
       const int dx = 2 - std::abs(dy);
@@ -335,7 +341,7 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   const bool flights = m.kind == fd::ScreenModel::Kind::Flights;
   if (mapView) {
 #if SHOW_BASEMAP
-    if (drawLondonMap(m.radiusKm)) {
+    if (drawBasemap()) {
       text(kMapPanelX + 14, kBannerTop - 8, "\xc2\xa9 OpenStreetMap contributors", u8g2_font_helvR08_tf);
     }
 #endif

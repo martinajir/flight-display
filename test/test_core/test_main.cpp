@@ -485,14 +485,6 @@ void test_radar_matches_parsed_aircraft_position() {
   TEST_ASSERT_INT_WITHIN(1, 0, o.dy);
 }
 
-void test_basemap_projects_london_city_airport_without_clamping() {
-  const MapPoint p = projectMapPoint(51.5074, -0.1278, 51.5053, 0.0553, 15, 130);
-  TEST_ASSERT_FLOAT_WITHIN(0.5, 110, p.x);
-  TEST_ASSERT_FLOAT_WITHIN(0.5, 2, p.y);
-  const MapPoint closeUp = projectMapPoint(51.5074, -0.1278, 51.5053, 0.0553, 5, 130);
-  TEST_ASSERT_FLOAT_WITHIN(1.5, 330, closeUp.x);
-}
-
 void test_basemap_clips_crossings_and_skips_misses() {
   MapPoint a{-200, 30}, b{200, 30};
   TEST_ASSERT_TRUE(clipMapSegment(a, b, 50));
@@ -750,7 +742,6 @@ int main(int, char**) {
   RUN_TEST(test_screen_map_positions_only_matter_in_map_view);
   RUN_TEST(test_radar_offset_north_up_and_clamped);
   RUN_TEST(test_radar_matches_parsed_aircraft_position);
-  RUN_TEST(test_basemap_projects_london_city_airport_without_clamping);
   RUN_TEST(test_basemap_clips_crossings_and_skips_misses);
   RUN_TEST(test_plane_icon_rotates_with_track);
   RUN_TEST(test_trail_keeps_recent_positions_oldest_first);

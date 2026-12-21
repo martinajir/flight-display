@@ -16,10 +16,6 @@ struct MapPoint {
   double x, y;
 };
 
-// Same north-up scale as aircraft, but retain subpixels and positions outside the ring.
-MapPoint projectMapPoint(double homeLat, double homeLon, double lat, double lon,
-                         double radiusKm, int radiusPx);
-
 // Trim a segment to the radar disk, including crossings with both endpoints outside.
 // Returns false for a segment that misses the disk.
 bool clipMapSegment(MapPoint& a, MapPoint& b, double radiusPx);
