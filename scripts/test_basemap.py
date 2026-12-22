@@ -58,6 +58,33 @@ class BasemapTest(unittest.TestCase):
                 basemap.fetch("q", waits=(1, 2), sleep=lambda s: None)
         self.assertEqual(urlopen.call_count, 1)
 
+    def test_overpass_is_contacted_only_on_a_cache_miss(self):
+        from unittest import mock
+
+        raw = b'{"elements": [{"type": "node", "lat": 51.51, "lon": -0.1, "tags": {"aeroway": "aerodrome", "iata": "XYZ"}}]}'
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "include"))
+            secrets = os.path.join(root, "include", "secrets.h")
+            def write(lat):
+                with open(secrets, "w") as f:
+                    f.write("#define HOME_LAT %s\n#define HOME_LON -0.1278\n#define RADIUS_KM 30\n" % lat)
+            cache = os.path.join(root, "cache")
+            write("51.5")
+            with mock.patch.object(basemap, "fetch", side_effect=RuntimeError("HTTP 502")) as fetch:
+                self.assertIn("#warning", basemap.generate(root, cache, offline=True))
+                self.assertEqual(fetch.call_count, 0)
+                self.assertIn("#warning", basemap.generate(root, cache))
+                self.assertIn("#warning", basemap.generate(root, cache))  # cooling down
+                self.assertEqual(fetch.call_count, 1)
+            with mock.patch.object(basemap, "fetch", return_value=raw) as fetch:
+                self.assertIn('"XYZ"', basemap.generate(root, cache, refresh=True))
+                write("51.50001")  # same download, header for the exact new location
+                header = basemap.generate(root, cache, offline=True)
+                self.assertIn("kHomeLat = 51.50001", header)
+                self.assertIn('"XYZ"', header)
+                self.assertIn('"XYZ"', basemap.generate(root, cache))
+                self.assertEqual(fetch.call_count, 1)
+
     def test_reads_location_with_config_radius_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             os.mkdir(os.path.join(root, "include"))

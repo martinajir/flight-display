@@ -148,22 +148,36 @@ pio device monitor -e crowpanel --port COM5   # 115200 baud; Ctrl+C to exit
 
 ### Build-time basemap
 
-`scripts/basemap.py` runs before each `crowpanel` build. It reads `HOME_LAT`, `HOME_LON`
-and `RADIUS_KM` from `include/secrets.h` (the radius falls back to `include/config.h`), and
-the first time it sees a location it asks the public Overpass API for the map area around
-it (one query, typically 40 MB and over a minute for a 30 km radius over a large city). It
-then clips the data to the map area, merges dual carriageways and river banks, simplifies the lines
-to under a pixel, and writes the result to `.pio/basemap/include/basemap_data.h`
-(about 15 KB of flash for a large city at 30 km). The response and the generated header are cached
-in `.pio/basemap` by location, so later builds do not fetch again; changing the location or
-radius fetches once more. Neither is committed, since they reveal your location.
+`scripts/basemap.py` runs before each `crowpanel` build (never for `pio test -e native`, IDE
+IntelliSense updates or `-t clean`). It reads `HOME_LAT`, `HOME_LON` and `RADIUS_KM` from
+`include/secrets.h` (the radius falls back to `include/config.h`). The public Overpass API is
+a busy shared service, so the script contacts it only when it has no download for your
+location and radius. That first download is one query, typically 40 MB and over a minute for
+a 30 km radius over a large city. The script then clips the data to the map area, merges dual
+carriageways and river banks, simplifies the lines to under a pixel, and writes the result to
+`.pio/basemap/include/basemap_data.h` (about 15 KB of flash for a large city at 30 km).
 
-While Overpass is busy (HTTP 429/502/503/504) the script waits and retries, for up to about
-four minutes. If the fetch still fails, the build succeeds anyway and shows a boxed
-`basemap: WARNING` plus a compiler `#warning`. It then uses the newest earlier download for the
-same location and radius, if there is one; otherwise the firmware has no map. Nothing from
-a failed fetch is cached, so the next build fetches again. Server load is shown at
-<https://overpass-api.de/api/status>. Delete `.pio/basemap` to force a fresh download.
+Downloads are kept in one per-user folder, `%USERPROFILE%\.cache\flight-display\basemap`
+(`~/.cache/flight-display/basemap` elsewhere; set `BASEMAP_CACHE_DIR` to move it), shared by
+every clone and worktree. They never expire, and only a new location or radius downloads
+again. Nothing is committed, since it reveals your location.
+
+| Environment variable | Effect |
+|---|---|
+| `BASEMAP_OFFLINE=1` | Never contact Overpass: use the cached map, or build without one. Use this for builds that only check the code compiles. |
+| `BASEMAP_REFRESH=1` | Download this location again, for example after OpenStreetMap or the query changed. Deleting the cache folder does the same for every location. |
+| `BASEMAP_CACHE_DIR` | Where downloads are cached. |
+
+For example, a verification build that never calls the API:
+
+```powershell
+$env:BASEMAP_OFFLINE = "1"; pio run -e crowpanel
+```
+
+While Overpass is busy (HTTP 429/502/503/504) the script retries twice, after 20 s and 60 s.
+If the fetch still fails, the build succeeds anyway with no map, and shows a boxed
+`basemap: WARNING` plus a compiler `#warning`. Builds in the next hour do not try again
+unless `BASEMAP_REFRESH=1` is set. Server load is shown at <https://overpass-api.de/api/status>.
 
 If the upload can't connect: hold **BOOT**, tap **RESET**, release **BOOT**, then upload
 again. Press **RESET** after flashing.

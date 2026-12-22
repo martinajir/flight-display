@@ -2,11 +2,16 @@
 
 Reads HOME_LAT/HOME_LON/RADIUS_KM from include/secrets.h (radius falls back to
 include/config.h), fetches coastline, major rivers, large water areas, motorways and
-airports for the map area around home from the Overpass API once, and writes
-basemap_data.h with polylines already projected to radar pixels and clipped to the map area
-(a rectangle wider than the radar circle). Responses and headers are cached in
-.pio/basemap, keyed by location, so only a new location triggers a fetch. A failed fetch
-never fails the build: it produces an empty map and a warning, and retries next build.
+airports for the map area around home from the Overpass API, and writes basemap_data.h
+with polylines already projected to radar pixels and clipped to the map area (a rectangle
+wider than the radar circle).
+
+Overpass is a busy shared service, so it is contacted only when the per-user cache
+(~/.cache/flight-display/basemap, or BASEMAP_CACHE_DIR) has no download for this location
+and radius; every clone and worktree shares it, and downloads never expire. With
+BASEMAP_OFFLINE=1 Overpass is never contacted. After a failed fetch the build uses an empty
+map, warns, and waits an hour before trying again. IDE metadata and clean runs never fetch.
+To download again, set BASEMAP_REFRESH=1 or delete the cache folder.
 
 Map data (c) OpenStreetMap contributors, ODbL 1.0.
 """
@@ -21,7 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-GENERATOR_VERSION = 3
+GENERATOR_VERSION = 3  # bump when the header changes; regenerates from cached downloads
 EARTH_RADIUS_KM = 6371.0088  # fd_geo.h
 RADIUS_PX = 130  # kRadarR in src/display.cpp
 HALF_W, HALF_H = 250, 136  # map area around home: kRadarCx, kRadarCy in src/display.cpp
@@ -31,8 +36,9 @@ TOLERANCE_PX = 0.7
 MAX_POINTS = 6000
 MIN_WATER_SPAN_PX = 4
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
-RETRY_WAITS_S = (15, 30, 60, 120)  # backoff while Overpass is busy, as its status page asks
+RETRY_WAITS_S = (20, 60)  # backoff while Overpass is busy, as its status page asks
 BUSY_STATUSES = (429, 502, 503, 504)
+FAILURE_COOLDOWN_S = 3600
 USER_AGENT = "flight-display-basemap/1 (+https://github.com/martinajir/flight-display)"
 HEADER_NAME = "basemap_data.h"
 
@@ -357,7 +363,7 @@ def warn(message):
     print("\n".join(["", bar, "basemap: WARNING: " + message, bar, ""]))
 
 
-def build_header(raw_path, location, note_prefix=""):
+def build_header(raw_path, location):
     with open(raw_path, encoding="utf-8") as f:
         elements = json.load(f)["elements"]
     tolerance = TOLERANCE_PX
@@ -370,63 +376,61 @@ def build_header(raw_path, location, note_prefix=""):
         tolerance *= 1.5
     log("generated %d lines, %d points, %d airports (tolerance %.2f px)"
         % (len(lines), count, len(airports), tolerance))
-    return render_header(lines, airports, location, "%s%d lines, %d points, %d airports."
-                         % (note_prefix, len(lines), count, len(airports)))
+    return render_header(lines, airports, location, "%d lines, %d points, %d airports."
+                         % (len(lines), count, len(airports)))
 
 
-def latest_download(cache_dir, location):
-    """The newest cached Overpass response for this location and radius, if any."""
-    found = []
-    for name in os.listdir(cache_dir):
-        raw_path = os.path.join(cache_dir, name[:-4] + ".json")
-        if name.endswith(".loc") and os.path.exists(raw_path):
-            with open(os.path.join(cache_dir, name), encoding="utf-8") as f:
-                if f.read() == repr(location):
-                    found.append((os.path.getmtime(raw_path), raw_path))
-    return max(found)[1] if found else None
+def no_map(location, why):
+    warn(why + " Building WITHOUT a map.")
+    return render_header([], [], location, "Empty.", warning="this firmware has no map; see the build log")
 
 
-def generate(project_dir, cache_dir):
-    """Header text for the configured location, fetching only if nothing is cached."""
+def generate(project_dir, cache_dir, offline=False, refresh=False):
+    """Header text for the configured location. Contacts Overpass only if nothing is cached."""
     try:
         location = read_location(project_dir)
     except (ValueError, OSError) as e:
-        warn("%s; building WITHOUT a map." % e)
-        return render_header([], [], None, "Empty: no location.", warning=str(e))
+        return no_map(None, "%s." % e)
     if location is None:
         return render_header([], [], None, "Empty: SHOW_BASEMAP is 0.")
 
-    query = overpass_query(*location)
-    key = hashlib.sha256(query.encode()).hexdigest()[:16]
-    header_path = os.path.join(cache_dir, "%s-v%d.h" % (key, GENERATOR_VERSION))
+    # Downloads are keyed on the rounded location so small edits and query changes reuse
+    # them; headers on the exact values the firmware compares against.
+    key = hashlib.sha256(("%.4f %.4f %.1f" % location).encode()).hexdigest()[:16]
+    header_key = hashlib.sha256(repr(location).encode()).hexdigest()[:16]
     raw_path = os.path.join(cache_dir, key + ".json")
+    header_path = os.path.join(cache_dir, "%s-v%d.h" % (header_key, GENERATOR_VERSION))
+    failed_path = os.path.join(cache_dir, key + ".failed")
+    if refresh and not offline:
+        for path in (raw_path, header_path, failed_path):
+            if os.path.exists(path):
+                os.remove(path)
     if os.path.exists(header_path):
         log("using the cached map for this location")
         with open(header_path, encoding="utf-8") as f:
             return f.read()
 
-    os.makedirs(cache_dir, exist_ok=True)
     if not os.path.exists(raw_path):
+        if offline:
+            return no_map(location, "BASEMAP_OFFLINE is set and there is no cached map for "
+                                    "this location and radius.")
+        if os.path.exists(failed_path) and time.time() - os.path.getmtime(failed_path) < FAILURE_COOLDOWN_S:
+            return no_map(location, "the last Overpass fetch failed less than an hour ago, so it is "
+                                    "not retried yet. Set BASEMAP_REFRESH=1 to retry now.")
+        os.makedirs(cache_dir, exist_ok=True)
         log("fetching OpenStreetMap data within %g km from Overpass (can take a few minutes)..."
             % location[2])
         started = time.time()
         try:
-            raw = fetch(query)
+            raw = fetch(overpass_query(*location))
         except Exception as e:  # offline, still busy after retries, timed out...
-            # Nothing from a failed fetch is cached, so the next build fetches again.
-            fallback = latest_download(cache_dir, location)
-            if fallback:
-                warn("Overpass fetch failed (%s). Using an older download for this location, "
-                     "which may not cover the whole map area; the next build fetches again." % e)
-                return build_header(fallback, location, "From an older download: ")
-            warn("Overpass fetch failed (%s). Building WITHOUT a map; the next build tries "
-                 "again. Server load: https://overpass-api.de/api/status" % e)
-            return render_header([], [], location, "Empty: fetch failed.",
-                                 warning="Overpass fetch failed, so this firmware has no map; rebuild later")
+            open(failed_path, "w").close()
+            return no_map(location, "Overpass fetch failed (%s); the next build retries after an "
+                                    "hour. Server load: https://overpass-api.de/api/status." % e)
         with open(raw_path, "wb") as f:
             f.write(raw)
-        with open(os.path.join(cache_dir, key + ".loc"), "w", encoding="utf-8") as f:
-            f.write(repr(location))
+        if os.path.exists(failed_path):
+            os.remove(failed_path)
         log("fetched %d KB in %.1f s" % (len(raw) // 1024, time.time() - started))
 
     header = build_header(raw_path, location)
@@ -446,15 +450,22 @@ def write_if_changed(path, text):
 
 
 def pio_main(env):
-    cache_dir = os.path.join(env.subst("$PROJECT_WORKSPACE_DIR"), "basemap")
-    include_dir = os.path.join(cache_dir, "include")
-    try:
-        header = generate(env.subst("$PROJECT_DIR"), cache_dir)
-    except Exception as e:
-        warn("map generation failed (%s); building WITHOUT a map." % e)
-        header = render_header([], [], None, "Empty: generation failed.", warning="map generation failed")
-    write_if_changed(os.path.join(include_dir, HEADER_NAME), header)
+    include_dir = os.path.join(env.subst("$PROJECT_WORKSPACE_DIR"), "basemap", "include")
     env.Append(CPPPATH=[include_dir])
+    header_path = os.path.join(include_dir, HEADER_NAME)
+    if env.IsIntegrationDump() or env.IsCleanTarget():  # IDE metadata or clean: no fetch
+        if not os.path.exists(header_path):
+            write_if_changed(header_path, render_header([], [], None, "Empty: not built yet."))
+        return
+    cache_dir = os.environ.get("BASEMAP_CACHE_DIR") or os.path.join(
+        os.path.expanduser("~"), ".cache", "flight-display", "basemap")
+    try:
+        header = generate(env.subst("$PROJECT_DIR"), cache_dir,
+                          offline=os.environ.get("BASEMAP_OFFLINE") == "1",
+                          refresh=os.environ.get("BASEMAP_REFRESH") == "1")
+    except Exception as e:
+        header = no_map(None, "map generation failed (%s)." % e)
+    write_if_changed(header_path, header)
 
 
 if "Import" in globals():  # run by PlatformIO; plain imports (tests) skip this
