@@ -5,7 +5,7 @@
 
 namespace fd {
 
-constexpr int kDailyRankSize = 3;
+constexpr int kDailyRankSize = 5;
 
 struct DailyRank {
   char code[8] = "";   // airline ICAO prefix, aircraft type or airport

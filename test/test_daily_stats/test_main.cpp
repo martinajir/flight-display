@@ -45,6 +45,19 @@ void unique_and_ranked_by_first_known_metadata_per_hex() {
   TEST_ASSERT_EQUAL_STRING("E190", day.types[2].code);
 }
 
+void rankings_keep_the_top_five() {
+  fd::DailyStats stats;
+  stats.setDate(20261221);
+  const char* types[] = {"A320", "A320", "B738", "B738", "E190", "A333", "B77W", "C172"};
+  for (unsigned i = 0; i < 8; ++i) stats.observe(sample(i, "", types[i]));
+  const auto day = stats.summary();
+  TEST_ASSERT_EQUAL_STRING("A320", day.types[0].code);
+  TEST_ASSERT_EQUAL_STRING("B738", day.types[1].code);
+  TEST_ASSERT_EQUAL_STRING("A333", day.types[2].code);  // ties ordered by code
+  TEST_ASSERT_EQUAL_STRING("B77W", day.types[3].code);
+  TEST_ASSERT_EQUAL_STRING("C172", day.types[4].code);  // E190 is sixth
+}
+
 void routes_name_airlines_and_count_airports_once_per_aircraft() {
   fd::DailyStats stats;
   stats.setDate(20261221);
@@ -142,6 +155,7 @@ void tearDown() {}
 int main() {
   UNITY_BEGIN();
   RUN_TEST(unique_and_ranked_by_first_known_metadata_per_hex);
+  RUN_TEST(rankings_keep_the_top_five);
   RUN_TEST(routes_name_airlines_and_count_airports_once_per_aircraft);
   RUN_TEST(local_date_resets_all_counts);
   RUN_TEST(bounded_storage_keeps_known_ids);

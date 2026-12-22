@@ -396,8 +396,9 @@ void drawDailyStats(const fd::DailySummary& stats) {
     char date[20];
     snprintf(date, sizeof(date), "%04d-%02d-%02d", stats.date / 10000, stats.date / 100 % 100, stats.date % 100);
     textRight(kW - 16, 32, date, u8g2_font_helvR14_tf);
-    text(titleEnd + 28, 32, std::to_string(stats.unique) + (stats.uniqueLimited ? "+" : "") + " unique aircraft",
-         u8g2_font_helvB14_tf);
+    // "+": the hex table is full; "*": some aircraft could not be counted in a ranking.
+    text(titleEnd + 28, 32, std::to_string(stats.unique) + (stats.uniqueLimited ? "+" : "") +
+         (stats.ranksLimited ? "*" : "") + " unique aircraft", u8g2_font_helvB14_tf);
   }
   epd.drawFastHLine(16, 46, kW - 32, GxEPD_BLACK);
   epd.drawFastHLine(16, kFooterLine, kW - 32, GxEPD_BLACK);
@@ -408,12 +409,12 @@ void drawDailyStats(const fd::DailySummary& stats) {
     return;
   }
 
-  // Each ranking: label, then up to three names (or codes) with counts right-aligned at x + w.
+  // Each ranking: label, then up to five names (or codes) with counts right-aligned at x + w.
   const auto drawRank = [](int x, int w, const char* label, const fd::DailyRank* entries) {
     text(x, 76, label, u8g2_font_helvB12_tf, w);
-    if (!entries[0].count) text(x, 109, "--", u8g2_font_helvR14_tf);
+    if (!entries[0].count) text(x, 102, "--", u8g2_font_helvR14_tf);
     for (int i = 0; i < fd::kDailyRankSize && entries[i].count; ++i) {
-      const int y = 109 + i * 35;
+      const int y = 102 + i * 28;
       text(x, y, entries[i].name[0] ? entries[i].name : entries[i].code, u8g2_font_helvB14_tf, w - 46);
       textRight(x + w, y, std::to_string(entries[i].count), u8g2_font_helvR14_tf);
     }
@@ -422,7 +423,6 @@ void drawDailyStats(const fd::DailySummary& stats) {
   drawRank(280, 132, "TOP TYPES", stats.types);
   drawRank(444, 136, "TOP ORIGINS", stats.origins);
   drawRank(612, 164, "TOP DESTINATIONS", stats.destinations);
-  if (stats.ranksLimited) text(16, 218, "Rankings limited by storage", u8g2_font_helvR10_tf);
 }
 
 template <typename Draw>
