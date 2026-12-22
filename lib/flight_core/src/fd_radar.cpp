@@ -20,26 +20,6 @@ Offset radarOffset(double distanceKm, double bearingDeg, double radiusKm, int ra
   return o;
 }
 
-bool clipMapSegment(MapPoint& a, MapPoint& b, double radiusPx) {
-  const double dx = b.x - a.x, dy = b.y - a.y;
-  const double lengthSq = dx * dx + dy * dy;
-  const double c = a.x * a.x + a.y * a.y - radiusPx * radiusPx;
-  if (lengthSq == 0) return c <= 0;
-  if (c <= 0 && b.x * b.x + b.y * b.y <= radiusPx * radiusPx) return true;
-
-  // Solve |a + t*(b - a)|^2 <= radiusPx^2 for t in [0, 1].
-  const double dot = a.x * dx + a.y * dy;
-  const double discriminant = dot * dot - lengthSq * c;
-  if (discriminant < 0) return false;
-  const double root = std::sqrt(discriminant);
-  const double start = std::max(0.0, (-dot - root) / lengthSq);
-  const double end = std::min(1.0, (-dot + root) / lengthSq);
-  if (start > end) return false;
-  b = {a.x + end * dx, a.y + end * dy};
-  a = {a.x + start * dx, a.y + start * dy};
-  return true;
-}
-
 Offset destinationMarker(Offset from, double bearingDeg, double distanceKm, double radiusKm, int radiusPx) {
   const double rad = bearingDeg * kPi / 180.0;
   const double ux = std::sin(rad), uy = -std::cos(rad);

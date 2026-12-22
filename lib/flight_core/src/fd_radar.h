@@ -12,14 +12,6 @@ struct Offset {
 // Positions beyond the radius are clamped onto the outer ring.
 Offset radarOffset(double distanceKm, double bearingDeg, double radiusKm, int radiusPx);
 
-struct MapPoint {
-  double x, y;
-};
-
-// Trim a segment to the radar disk, including crossings with both endpoints outside.
-// Returns false for a segment that misses the disk.
-bool clipMapSegment(MapPoint& a, MapPoint& b, double radiusPx);
-
 // Where to draw a destination seen from the aircraft at `from` (an offset inside the radar):
 // at the destination itself if it lies within the radar, else where the line from the
 // aircraft along bearingDeg leaves the outer ring.

@@ -83,7 +83,8 @@ redraw. Refreshes are partial except for the periodic full refresh.
   track, placed by its bearing and distance from you. An aircraft with no track reported
   is a small ringed dot.
 - The highlighted aircraft is larger and circled. Its callsign, route, type, altitude, speed,
-  distance and direction are in a compact panel on the right.
+  distance and direction are in a compact panel on the right, with the four values in a
+  2x2 grid.
 - When its route is known, a dashed line runs from it towards its destination airport,
   ending in an arrowhead and the airport code (e.g. `NCE`). An airport within the radius
   is marked at its position; a farther one where that line meets the outer ring. The
@@ -97,12 +98,14 @@ redraw. Refreshes are partial except for the periodic full refresh.
 - While the map is showing it redraws whenever an aircraft moves by about a pixel, so with
   traffic about once per poll (30 s). The overview also redraws when the highlighted row
   or selected plane's heading changes, independently of radar positions.
-- Beneath the radar is a basemap of your area: coastline, major rivers and large water
+- Beneath the radar is a basemap of your area. It fills a 500 px wide area with the radar
+  centred in it, at the radar's scale, so it also shows the land east and west of the outer
+  ring (aircraft are still only fetched within the radius). It shows coastline, major rivers and large water
   areas (wide river banks, lakes, reservoirs) as solid lines, motorways dotted, and airports as small
   diamonds with their IATA code. Airfields with only an ICAO code are shown only where there
   is no IATA airport in range. Major rivers are named rivers at least one radar radius long
-  within the radar. Trunk roads are left out because they cluttered the radar at 30 km.
-  Airport labels are omitted if they would not fit inside the circle.
+  within the map area. Trunk roads are left out because they cluttered the radar at 30 km.
+  Airport labels are omitted if they would not fit inside the map area.
 - The basemap is generated at build time for your `HOME_LAT`, `HOME_LON` and `RADIUS_KM`
   (see "Build-time basemap"); the board makes no map requests. Set `SHOW_BASEMAP` to `0`
   in `include/secrets.h` to hide it and skip the fetch.
@@ -147,11 +150,11 @@ pio device monitor -e crowpanel --port COM5   # 115200 baud; Ctrl+C to exit
 
 `scripts/basemap.py` runs before each `crowpanel` build. It reads `HOME_LAT`, `HOME_LON`
 and `RADIUS_KM` from `include/secrets.h` (the radius falls back to `include/config.h`), and
-the first time it sees a location it asks the public Overpass API for that circle (one
-query, typically 10-20 MB and about a minute for a 30 km radius over a large city). It then
-clips the data to the radar, merges dual carriageways and river banks, simplifies the lines
+the first time it sees a location it asks the public Overpass API for the map area around
+it (one query, typically 40 MB and over a minute for a 30 km radius over a large city). It
+then clips the data to the map area, merges dual carriageways and river banks, simplifies the lines
 to under a pixel, and writes the result to `.pio/basemap/include/basemap_data.h`
-(about 10 KB of flash for a large city at 30 km). The response and the generated header are cached
+(about 15 KB of flash for a large city at 30 km). The response and the generated header are cached
 in `.pio/basemap` by location, so later builds do not fetch again; changing the location or
 radius fetches once more. Neither is committed, since they reveal your location.
 

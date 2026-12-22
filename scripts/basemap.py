@@ -2,8 +2,9 @@
 
 Reads HOME_LAT/HOME_LON/RADIUS_KM from include/secrets.h (radius falls back to
 include/config.h), fetches coastline, major rivers, large water areas, motorways and
-airports around home from the Overpass API once, and writes basemap_data.h with
-polylines already projected to radar pixels. Responses and headers are cached in
+airports for the map area around home from the Overpass API once, and writes
+basemap_data.h with polylines already projected to radar pixels and clipped to the map area
+(a rectangle wider than the radar circle). Responses and headers are cached in
 .pio/basemap, keyed by location, so only a new location triggers a fetch. A failed fetch
 never fails the build: it produces an empty map and a warning, and retries next build.
 
@@ -19,13 +20,14 @@ import time
 import urllib.parse
 import urllib.request
 
-GENERATOR_VERSION = 2
+GENERATOR_VERSION = 3
 EARTH_RADIUS_KM = 6371.0088  # fd_geo.h
 RADIUS_PX = 130  # kRadarR in src/display.cpp
+HALF_W, HALF_H = 250, 136  # map area around home: kRadarCx, kRadarCy in src/display.cpp
 SUBPIXELS = 8
-MARGIN = 1.03  # keep a little beyond the ring so clipped lines reach it
+BBOX_MARGIN = 1.05  # fetch a little beyond the map area so clipped lines reach its edge
 TOLERANCE_PX = 0.7
-MAX_POINTS = 4000
+MAX_POINTS = 6000
 MIN_WATER_SPAN_PX = 4
 OVERPASS_URLS = ("https://overpass-api.de/api/interpreter",  # one attempt each, in order
                  "https://overpass.private.coffee/api/interpreter")
@@ -68,20 +70,22 @@ def read_location(project_dir):
 
 
 def overpass_query(lat, lon, radius_km):
-    around = "(around:%d,%.5f,%.5f)" % (math.ceil(radius_km * MARGIN * 1000), lat, lon)
+    km_per_deg = EARTH_RADIUS_KM * math.pi / 180
+    d_lat = HALF_H / RADIUS_PX * radius_km * BBOX_MARGIN / km_per_deg
+    d_lon = HALF_W / RADIUS_PX * radius_km * BBOX_MARGIN / (km_per_deg * math.cos(math.radians(lat)))
     return "\n".join([
-        "[out:json][timeout:180];",
+        "[out:json][timeout:180][bbox:%.5f,%.5f,%.5f,%.5f];" % (lat - d_lat, lon - d_lon, lat + d_lat, lon + d_lon),
         "(",
-        '  way["natural"="coastline"]%s;' % around,
-        '  way["waterway"="river"]%s;' % around,
-        '  way["natural"="water"]%s;' % around,
-        '  relation["natural"="water"]%s;' % around,
-        '  way["highway"="motorway"]%s;' % around,
+        '  way["natural"="coastline"];',
+        '  way["waterway"="river"];',
+        '  way["natural"="water"];',
+        '  relation["natural"="water"];',
+        '  way["highway"="motorway"];',
         ");",
         "out geom qt;",
         "(",
-        '  nwr["aeroway"="aerodrome"]["iata"]%s;' % around,
-        '  nwr["aeroway"="aerodrome"]["icao"]%s;' % around,
+        '  nwr["aeroway"="aerodrome"]["iata"];',
+        '  nwr["aeroway"="aerodrome"]["icao"];',
         ");",
         "out center qt;",
     ])
@@ -118,22 +122,25 @@ def project(home_lat, home_lon, lat, lon, radius_km):
     return (r * math.sin(bearing), -r * math.cos(bearing))
 
 
-def clip_polyline(points, radius):
-    """Pieces of a polyline inside the disk, cut exactly at its edge."""
+def in_map(x, y):
+    return abs(x) <= HALF_W and abs(y) <= HALF_H
+
+
+def clip_polyline(points):
+    """Pieces of a polyline inside the map area, cut exactly at its edge (Liang-Barsky)."""
     pieces, piece = [], []
     for a, b in zip(points, points[1:]):
         dx, dy = b[0] - a[0], b[1] - a[1]
-        length_sq = dx * dx + dy * dy
-        c = a[0] * a[0] + a[1] * a[1] - radius * radius
-        dot = a[0] * dx + a[1] * dy
-        disc = dot * dot - length_sq * c
-        if length_sq == 0:
-            continue
-        t0 = t1 = -1.0
-        if disc >= 0:
-            t0 = max(0.0, (-dot - math.sqrt(disc)) / length_sq)
-            t1 = min(1.0, (-dot + math.sqrt(disc)) / length_sq)
-        if t0 > t1 or disc < 0:
+        t0, t1 = 0.0, 1.0
+        for p, q in ((-dx, a[0] + HALF_W), (dx, HALF_W - a[0]), (-dy, a[1] + HALF_H), (dy, HALF_H - a[1])):
+            if p == 0:
+                if q < 0:
+                    t0, t1 = 1.0, 0.0
+            elif p < 0:
+                t0 = max(t0, q / p)
+            else:
+                t1 = min(t1, q / p)
+        if t0 > t1 or (dx == 0 and dy == 0):
             if len(piece) > 1:
                 pieces.append(piece)
             piece = []
@@ -185,19 +192,18 @@ def densify(points, step=0.5):
 
 def fill_mask(rings):
     """Pixels inside water areas, even-odd over all ring segments."""
-    limit = int(RADIUS_PX * MARGIN) + 2
     crossings = {}
     for ring in rings:
         for (ax, ay), (bx, by) in zip(ring, ring[1:]):
             lo, hi = sorted((ay, by))
-            for row in range(max(math.ceil(lo - 0.5), -limit), min(math.ceil(hi - 0.5), limit)):
+            for row in range(max(math.ceil(lo - 0.5), -HALF_H - 2), min(math.ceil(hi - 0.5), HALF_H + 2)):
                 y = row + 0.5
                 crossings.setdefault(row, []).append(ax + (bx - ax) * (y - ay) / (by - ay))
     mask = set()
     for row, xs in crossings.items():
         xs.sort()
         for left, right in zip(xs[::2], xs[1::2]):
-            first, last = max(math.ceil(left - 0.5), -limit), min(math.ceil(right - 0.5), limit)
+            first, last = max(math.ceil(left - 0.5), -HALF_W - 2), min(math.ceil(right - 0.5), HALF_W + 2)
             mask.update((col, row) for col in range(first, last))
     return mask
 
@@ -238,7 +244,7 @@ def build_map(elements, home_lat, home_lon, radius_km, tolerance=TOLERANCE_PX):
             if "lat" in where:
                 x, y = project(home_lat, home_lon, where["lat"], where["lon"], radius_km)
                 code = (tags.get("iata") or tags.get("icao") or "").strip().upper()[:4]
-                if code and x * x + y * y <= RADIUS_PX * RADIUS_PX:
+                if code and in_map(x, y):
                     airports.setdefault(code, (x, y, code, "iata" in tags))
             continue
         lines = [proj(line) for line in element_lines(e)]
@@ -254,9 +260,9 @@ def build_map(elements, home_lat, home_lon, radius_km, tolerance=TOLERANCE_PX):
         elif tags.get("highway") == "motorway":
             motorways += lines
 
-    # Major rivers: named ones at least one radar radius long within the radar.
+    # Major rivers: named ones at least one radar radius long within the map area.
     def drawn_length(line):
-        return sum(math.dist(a, b) for p in clip_polyline(line, RADIUS_PX) for a, b in zip(p, p[1:]))
+        return sum(math.dist(a, b) for p in clip_polyline(line) for a, b in zip(p, p[1:]))
     rivers = [line for lines in rivers.values() if sum(map(drawn_length, lines)) >= RADIUS_PX
               for line in lines]
     # Small airfields only have ICAO codes; label them only where there is no IATA airport.
@@ -271,7 +277,7 @@ def build_map(elements, home_lat, home_lon, radius_km, tolerance=TOLERANCE_PX):
                (WATER, rivers, water_seen, water_mask), (MOTORWAY, motorways, set(), no_mask)]
     result = []
     for kind, lines, seen, mask in ordered:
-        pieces = [densify(p) for line in lines for p in clip_polyline(line, RADIUS_PX * MARGIN)]
+        pieces = [densify(p) for line in lines for p in clip_polyline(line)]
         pieces.sort(key=len, reverse=True)
         for piece in pieces:
             for run in uncovered_runs(piece, seen, mask):
@@ -306,7 +312,7 @@ def render_header(lines, airports, location, note):
         "namespace basemap {",
         "",
         "constexpr double kHomeLat = %r, kHomeLon = %r, kRadiusKm = %r;" % (lat, lon, radius_km),
-        "constexpr int kRadiusPx = %d;" % RADIUS_PX,
+        "constexpr int kRadiusPx = %d, kHalfWidthPx = %d, kHalfHeightPx = %d;" % (RADIUS_PX, HALF_W, HALF_H),
         "constexpr int kSubpixels = %d;  // coordinates are in 1/kSubpixels radar pixels" % SUBPIXELS,
         "enum Kind : uint8_t { kWater, kMotorway };",
         "struct Point { int16_t x, y; };  // east and south of home",

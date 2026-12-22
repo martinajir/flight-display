@@ -485,27 +485,6 @@ void test_radar_matches_parsed_aircraft_position() {
   TEST_ASSERT_INT_WITHIN(1, 0, o.dy);
 }
 
-void test_basemap_clips_crossings_and_skips_misses() {
-  MapPoint a{-200, 30}, b{200, 30};
-  TEST_ASSERT_TRUE(clipMapSegment(a, b, 50));
-  TEST_ASSERT_FLOAT_WITHIN(0.001, -40, a.x);
-  TEST_ASSERT_FLOAT_WITHIN(0.001, 40, b.x);
-  TEST_ASSERT_FLOAT_WITHIN(0.001, 30, b.y);
-
-  a = {0, 0};
-  b = {0, -80};
-  TEST_ASSERT_TRUE(clipMapSegment(a, b, 50));
-  TEST_ASSERT_FLOAT_WITHIN(0.001, 0, a.y);
-  TEST_ASSERT_FLOAT_WITHIN(0.001, -50, b.y);
-
-  a = {-90, 0};
-  b = {-60, 0};
-  TEST_ASSERT_FALSE(clipMapSegment(a, b, 50));
-  a = {-200, 51};
-  b = {200, 51};
-  TEST_ASSERT_FALSE(clipMapSegment(a, b, 50));
-}
-
 void test_plane_icon_rotates_with_track() {
   Triangle t[kPlaneTriangles];
   TEST_ASSERT_EQUAL_INT(kPlaneTriangles, planeIcon(0, 10, t));
@@ -742,7 +721,6 @@ int main(int, char**) {
   RUN_TEST(test_screen_map_positions_only_matter_in_map_view);
   RUN_TEST(test_radar_offset_north_up_and_clamped);
   RUN_TEST(test_radar_matches_parsed_aircraft_position);
-  RUN_TEST(test_basemap_clips_crossings_and_skips_misses);
   RUN_TEST(test_plane_icon_rotates_with_track);
   RUN_TEST(test_trail_keeps_recent_positions_oldest_first);
   RUN_TEST(test_trail_expires_and_reuses_slots);

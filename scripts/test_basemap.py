@@ -15,15 +15,15 @@ class BasemapTest(unittest.TestCase):
         self.assertAlmostEqual(x, 110, delta=0.5)
         self.assertAlmostEqual(y, 2, delta=0.5)
 
-    def test_clip_cuts_at_the_ring_and_skips_misses(self):
-        pieces = basemap.clip_polyline([(-200, 30), (200, 30), (200, 100), (0, 100)], 50)
+    def test_clip_cuts_at_the_map_edge_and_skips_misses(self):
+        pieces = basemap.clip_polyline([(-400, 30), (400, 30), (400, 200), (0, 200)])
         self.assertEqual(len(pieces), 1)
         (ax, ay), (bx, by) = pieces[0]
-        self.assertAlmostEqual(ax, -40)
-        self.assertAlmostEqual(bx, 40)
-        self.assertEqual(basemap.clip_polyline([(-90, 0), (-60, 0)], 50), [])
-        # Leaving and re-entering the disk gives two pieces.
-        self.assertEqual(len(basemap.clip_polyline([(0, -10), (0, -80), (10, -80), (10, -10)], 50)), 2)
+        self.assertAlmostEqual(ax, -basemap.HALF_W)
+        self.assertAlmostEqual(bx, basemap.HALF_W)
+        self.assertEqual(basemap.clip_polyline([(-300, 0), (-260, 0)]), [])
+        # Leaving and re-entering the map area gives two pieces.
+        self.assertEqual(len(basemap.clip_polyline([(0, -10), (0, -200), (10, -200), (10, -10)])), 2)
 
     def test_simplify_keeps_only_visible_bends(self):
         line = [(i * 0.5, 0.1 * math.sin(i)) for i in range(40)] + [(20, 10)]
