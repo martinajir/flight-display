@@ -57,6 +57,13 @@ std::string fit(std::string s, int maxW) {
   return s;
 }
 
+// White text on black, or back to black on white. Both colours matter: u8g2.setFont() turns
+// transparent mode off, so each glyph's box is filled with the background colour.
+void inverted(bool on) {
+  u8g2.setForegroundColor(on ? GxEPD_WHITE : GxEPD_BLACK);
+  u8g2.setBackgroundColor(on ? GxEPD_BLACK : GxEPD_WHITE);
+}
+
 // Draws s (shortened to maxW pixels) and returns the x position just after it.
 int text(int x, int y, const std::string& s, const uint8_t* font, int maxW = kW) {
   u8g2.setFont(font);
@@ -155,8 +162,7 @@ void drawList(const fd::ScreenModel& m) {
     const bool highlighted = i == m.highlightedRow;
     if (highlighted) {
       epd.fillRect(left - 4, y - 18, right - left + 8, 24, GxEPD_BLACK);
-      u8g2.setForegroundColor(GxEPD_WHITE);
-      u8g2.setBackgroundColor(GxEPD_BLACK);
+      inverted(true);
     }
     const uint16_t ink = highlighted ? GxEPD_WHITE : GxEPD_BLACK;
     if (r.origin.empty()) {
@@ -171,10 +177,7 @@ void drawList(const fd::ScreenModel& m) {
     text(left + 108, y, r.type, u8g2_font_helvR12_tf, 44);
     textRight(right - 70, y, r.alt, u8g2_font_helvR12_tf);
     textRight(right, y, r.dist, u8g2_font_helvR12_tf);
-    if (highlighted) {
-      u8g2.setForegroundColor(GxEPD_BLACK);
-      u8g2.setBackgroundColor(GxEPD_WHITE);
-    }
+    if (highlighted) inverted(false);
   }
 }
 
@@ -182,11 +185,9 @@ void drawList(const fd::ScreenModel& m) {
 void drawBannerAndFooter(const fd::ScreenModel& m, int left) {
   if (!m.banner.empty()) {
     epd.fillRect(left, kBannerTop, kW - left, kFooterLine - kBannerTop - 2, GxEPD_BLACK);
-    u8g2.setForegroundColor(GxEPD_WHITE);
-    u8g2.setBackgroundColor(GxEPD_BLACK);
+    inverted(true);
     text(left + 10, kBannerTop + 20, m.banner, u8g2_font_helvB12_tf, kW - left - 20);
-    u8g2.setForegroundColor(GxEPD_BLACK);
-    u8g2.setBackgroundColor(GxEPD_WHITE);
+    inverted(false);
   }
   epd.drawFastHLine(left, kFooterLine, kW - left, GxEPD_BLACK);
   // The panel beside the radar is narrow, so its footer uses a smaller font.
@@ -348,10 +349,10 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   epd.fillScreen(GxEPD_WHITE);
   if (m.kind == fd::ScreenModel::Kind::Overhead) {
     epd.fillRect(0, 0, kW, 49, GxEPD_BLACK);
-    u8g2.setForegroundColor(GxEPD_WHITE);
+    inverted(true);
     text(18, 36, "OVERHEAD", u8g2_font_helvB24_tf);
     textRight(kW - 18, 32, "Press any button to dismiss", u8g2_font_helvR12_tf);
-    u8g2.setForegroundColor(GxEPD_BLACK);
+    inverted(false);
     drawHero(m, kOverheadHero, 18, kW - 18);
     drawBannerAndFooter(m, 0);
     return;
