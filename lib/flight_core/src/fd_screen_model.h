@@ -25,9 +25,12 @@ struct AppStatus {
   double radiusKm = 15.0;
   // The aircraft shown in detail ("hero"): an index into snapshot, 0 = nearest.
   int highlighted = 0;
+  // Set by a knob step or MENU; cleared when the hero falls back to the nearest because
+  // the selected plane left. Only a user-selected hero gets flight times.
+  bool userSelected = false;
   const RouteInfo* routes[kMaxAircraft] = {};  // per snapshot item, if known (listed rows only)
   const Trail* heroTrail = nullptr;            // recent positions of the hero, if tracked
-  const FlightTimes* heroTimes = nullptr;      // times for the highlighted aircraft only
+  const FlightTimes* heroTimes = nullptr;      // times for a user-selected hero only
   char lastSeenCallsign[9] = "";               // most recent hero, for the empty-sky screen
   char lastSeenTime[6] = "";
 };
@@ -100,7 +103,7 @@ void stepHighlight(AppStatus& st, int steps);
 
 ScreenModel buildScreenModel(const AppStatus& st);
 ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataSource source,
-                              const char* snapshotTime, const FlightTimes* times = nullptr);
+                              const char* snapshotTime);
 
 std::string formatThousands(long value);
 std::string formatAltitude(const Aircraft& ac);  // "12,350 ft" or "--"

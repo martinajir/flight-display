@@ -1,5 +1,8 @@
 #include <unity.h>
 
+#include <cstring>
+#include <utility>
+
 #include "fd_flight_times.h"
 #include "fd_screen_model.h"
 
@@ -15,7 +18,7 @@ constexpr char kFreeFlight[] = R"({"response":{"dep_iata":"OGG","arr_iata":"DFW"
   "dep_time":"2026-12-21 18:50","arr_time":"2026-12-22 07:04","flight_iata":"AA6",
   "flight_number":"6","airline_iata":"AA"}})";
 
-void times_render_on_hero_and_overhead() {
+void times_render_on_selected_hero_only() {
   FlightTimes times;
   TEST_ASSERT_TRUE(parseFlightTimes(200, kFreeFlight, times) == TimesResult::Found);
   AppStatus status;
@@ -29,9 +32,25 @@ void times_render_on_hero_and_overhead() {
   TEST_ASSERT_EQUAL_STRING("Arr 07:04", hero.heroArr.c_str());
   TEST_ASSERT_EQUAL_STRING("Data: adsb.fi | Times: AirLabs (airport local)", hero.credit.c_str());
   TEST_ASSERT_TRUE(without.contentKey() != hero.contentKey());
-  const ScreenModel overhead = buildOverheadModel(status.snapshot.items[0], nullptr, DataSource::AdsbFi, "", &times);
-  TEST_ASSERT_EQUAL_STRING(hero.heroArr.c_str(), overhead.heroArr.c_str());
-  TEST_ASSERT_EQUAL_STRING(hero.credit.c_str(), overhead.credit.c_str());
+}
+
+void selection_lasts_until_the_plane_leaves() {
+  AppStatus status;
+  NearbyList list;
+  list.count = 2;
+  std::strcpy(list.items[0].hex, "aaaaaa");
+  std::strcpy(list.items[1].hex, "bbbbbb");
+  replaceSnapshot(status, list);
+  TEST_ASSERT_FALSE(status.userSelected);  // default nearest highlight
+  stepHighlight(status, 1);
+  TEST_ASSERT_TRUE(status.userSelected);
+  std::swap(list.items[0], list.items[1]);
+  replaceSnapshot(status, list);  // still present, now nearest
+  TEST_ASSERT_TRUE(status.userSelected);
+  TEST_ASSERT_EQUAL_INT(0, status.highlighted);
+  std::strcpy(list.items[0].hex, "cccccc");
+  replaceSnapshot(status, list);  // gone: falls back to the nearest
+  TEST_ASSERT_FALSE(status.userSelected);
 }
 
 void misses_and_errors() {
@@ -71,7 +90,8 @@ void budget_resets_each_utc_day() {
 
 int main() {
   UNITY_BEGIN();
-  RUN_TEST(times_render_on_hero_and_overhead);
+  RUN_TEST(times_render_on_selected_hero_only);
+  RUN_TEST(selection_lasts_until_the_plane_leaves);
   RUN_TEST(misses_and_errors);
   RUN_TEST(cache_keeps_hits_and_misses_for_six_hours);
   RUN_TEST(budget_resets_each_utc_day);

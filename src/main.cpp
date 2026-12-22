@@ -112,7 +112,10 @@ bool applyInput() {
   const bool hasInput = steps != 0 || clicks != 0 || nearest || back;
   if (hasInput && overhead.aircraft()) {
     const int highlight = overhead.dismiss(status.snapshot, nowMs());
-    if (highlight >= 0) status.highlighted = highlight;
+    if (highlight >= 0) {
+      status.highlighted = highlight;
+      status.userSelected = false;
+    }
     Serial.printf("[ui] overhead dismissed -> %s view (highlight: %s)\n",
                   mapView ? "map" : "overview", highlightLabel());
     return true;
@@ -122,8 +125,9 @@ bool applyInput() {
     Serial.printf("[ui] knob %s -> highlight %s (%d/%d)\n", steps < 0 ? "up" : "down", highlightLabel(),
                   status.highlighted + 1, status.snapshot.count);
   }
-  if (nearest) {  // stays in the current view
+  if (nearest) {  // stays in the current view; counts as a user selection
     status.highlighted = 0;
+    status.userSelected = status.snapshot.count > 0;
     Serial.printf("[ui] menu -> nearest: %s (%s view)\n", highlightLabel(), mapView ? "map" : "overview");
   }
   if (clicks % 2 != 0) {
@@ -259,11 +263,10 @@ void beginTimes() {
 }
 
 void updateFlightTimes() {
-  if (!kTimesEnabled || !timesGate.ready(nowMs())) return;
-  const fd::Aircraft* ac = overhead.aircraft();
-  if (!ac && status.hasSnapshot && nowMs() - status.snapshotMs <= status.staleAfterMs) {
-    ac = fd::heroAircraft(status);
-  }
+  // Only a plane the user picked with the knob or MENU, never the default or overhead alert.
+  if (!kTimesEnabled || !status.userSelected || overhead.aircraft() || !timesGate.ready(nowMs())) return;
+  if (!status.hasSnapshot || nowMs() - status.snapshotMs > status.staleAfterMs) return;
+  const fd::Aircraft* ac = fd::heroAircraft(status);
   const int64_t epoch = net::epochNow();
   if (!ac || !ac->callsign[0] || !epoch || timesCache.find(ac->callsign, epoch)) return;
   const unsigned used = fd::timesUsedToday(timesDay, timesCount, epoch);
@@ -295,10 +298,8 @@ void updateFlightTimes() {
 }
 
 fd::ScreenModel currentModel(uint64_t now) {
-  const int64_t epoch = net::epochNow();
   if (const fd::Aircraft* ac = overhead.aircraft()) {
-    return fd::buildOverheadModel(*ac, routeCache.find(ac->callsign, now), overheadSource, overheadTime,
-                                  timesCache.find(ac->callsign, epoch));
+    return fd::buildOverheadModel(*ac, routeCache.find(ac->callsign, now), overheadSource, overheadTime);
   }
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
@@ -309,7 +310,7 @@ fd::ScreenModel currentModel(uint64_t now) {
     status.routes[i] = routeCache.find(status.snapshot.items[i].callsign, now);
   }
   status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
-  status.heroTimes = hero ? timesCache.find(hero->callsign, epoch) : nullptr;
+  status.heroTimes = hero && status.userSelected ? timesCache.find(hero->callsign, net::epochNow()) : nullptr;
   return fd::buildScreenModel(status);
 }
 

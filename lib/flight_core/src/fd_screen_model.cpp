@@ -159,14 +159,17 @@ const Aircraft* heroAircraft(const AppStatus& st) {
 void replaceSnapshot(AppStatus& st, const NearbyList& list) {
   const Aircraft* previous = heroAircraft(st);
   st.highlighted = 0;
+  bool kept = false;
   if (previous && previous->hex[0]) {
     for (int i = 0; i < list.count; ++i) {
       if (std::strcmp(previous->hex, list.items[i].hex) == 0) {
         st.highlighted = i;
+        kept = true;
         break;
       }
     }
   }
+  st.userSelected = st.userSelected && kept;
   st.snapshot = list;
 }
 
@@ -177,7 +180,9 @@ int firstListed(const AppStatus& st) {
 
 void stepHighlight(AppStatus& st, int steps) {
   const int count = st.snapshot.count;
-  if (count > 0) st.highlighted = (st.highlighted + steps % count + count) % count;
+  if (count <= 0) return;
+  st.highlighted = (st.highlighted + steps % count + count) % count;
+  st.userSelected = true;
 }
 
 ScreenModel buildScreenModel(const AppStatus& st) {
@@ -288,7 +293,7 @@ ScreenModel buildScreenModel(const AppStatus& st) {
 }
 
 ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataSource source,
-                              const char* snapshotTime, const FlightTimes* times) {
+                              const char* snapshotTime) {
   ScreenModel m;
   m.kind = ScreenModel::Kind::Overhead;
   fillHero(m, ac, route);
@@ -297,7 +302,6 @@ ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataS
   m.credit = creditFor(source);
   if (route) m.credit += " | Routes: adsbdb.com";
   if (snapshotTime[0]) m.updated = std::string("Updated ") + snapshotTime;
-  fillTimes(m, times);
   return m;
 }
 

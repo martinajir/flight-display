@@ -111,7 +111,7 @@ constexpr HeroStyle kMapHero{u8g2_font_helvB18_tf, u8g2_font_helvR12_tf, u8g2_fo
                              36, 72, 5, 102, 121, 138, 158, 10, 58, {0, 134, 0, 134}, {0, 0, 40, 40}};
 constexpr HeroStyle kOverheadHero{u8g2_font_helvB24_tf, u8g2_font_helvR18_tf, u8g2_font_helvB24_tf,
                                   u8g2_font_helvR14_tf, u8g2_font_helvR14_tf, u8g2_font_helvB24_tf,
-                                  91, 137, 8, 166, 182, 190, 225, 14, 220, {0, 190, 380, 570}, {0, 0, 0, 0}};
+                                  91, 137, 8, 166, 0, 190, 225, 14, 220, {0, 190, 380, 570}, {0, 0, 0, 0}};
 
 // Hero details between x = left and right.
 void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right) {
@@ -134,16 +134,13 @@ void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right)
   if (!m.heroDep.empty()) text(left, s.timesY, m.heroDep, u8g2_font_helvR10_tf, mid - left - 6);
   if (!m.heroArr.empty()) text(m.heroDep.empty() ? left : mid, s.timesY, m.heroArr, u8g2_font_helvR10_tf, right - mid);
 
-  const int metricShift = m.kind == fd::ScreenModel::Kind::Overhead && (!m.heroDep.empty() || !m.heroArr.empty())
-                              ? 9 : 0;
   static const char* const kLabels[4] = {"ALTITUDE", "SPEED", "DISTANCE", "DIRECTION"};
   const std::string* values[4] = {&m.heroAlt, &m.heroSpeed, &m.heroDist, &m.heroDir};
   for (int i = 0; i < 4; ++i) {
     const int cx = left + s.colDx[i];
     const bool lastInRow = i == 3 || s.rowDy[i + 1] != s.rowDy[i];
-    text(cx, s.labelY + metricShift + s.rowDy[i], kLabels[i], u8g2_font_helvR08_tf);
-    text(cx, s.valueY + metricShift + s.rowDy[i], *values[i], s.value,
-         (lastInRow ? right : left + s.colDx[i + 1] - 6) - cx);
+    text(cx, s.labelY + s.rowDy[i], kLabels[i], u8g2_font_helvR08_tf);
+    text(cx, s.valueY + s.rowDy[i], *values[i], s.value, (lastInRow ? right : left + s.colDx[i + 1] - 6) - cx);
   }
 }
 
