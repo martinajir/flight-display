@@ -1,6 +1,5 @@
 #include <cstdio>
 #include <cstring>
-#include <limits>
 #include <string>
 #include <unity.h>
 
@@ -15,6 +14,13 @@ fd::Aircraft sample(unsigned id, const char* callsign = "", const char* type = "
   std::strcpy(ac.callsign, callsign);
   std::strcpy(ac.typeCode, type);
   return ac;
+}
+
+fd::RouteInfo route(const char* airline, const char* dest) {
+  fd::RouteInfo info;
+  std::strcpy(info.airline, airline);
+  std::strcpy(info.destIata, dest);
+  return info;
 }
 
 void unique_and_ranked_by_first_known_metadata_per_hex() {
@@ -38,35 +44,40 @@ void unique_and_ranked_by_first_known_metadata_per_hex() {
   TEST_ASSERT_EQUAL_STRING("E190", day.types[2].code);
 }
 
-void local_date_resets_counts_and_pass_records() {
+void routes_name_airlines_and_count_destinations_once_per_aircraft() {
   fd::DailyStats stats;
-  fd::Aircraft first = sample(1, "AAA123", "A320");
-  first.hasAltitude = true;
-  first.altitudeFt = 1200;
-  first.hasGroundSpeed = true;
-  first.groundSpeedKt = 250;
-  stats.observe(first);
-  TEST_ASSERT_EQUAL_UINT16(0, stats.summary().unique);
+  stats.setDate(20261221);
+  const auto a = sample(1, "BAW1"), b = sample(2, "BAW2"), c = sample(3, "EZY3"), d = sample(4, "RYR4");
+  for (const auto& ac : {a, b, c, d}) stats.observe(ac);
+  stats.observeRoute(a, route("British Airways", "NCE"));
+  stats.observeRoute(a, route("British Airways", "NCE"));  // same aircraft again
+  stats.observeRoute(a, route("British Airways", "AMS"));  // destination already counted
+  stats.observeRoute(b, route("British Airways", "NCE"));
+  stats.observeRoute(c, route("", "AMS"));
+  stats.observeRoute(sample(9, "KLM9"), route("KLM", "DUB"));  // never observed
+  const auto day = stats.summary();
+  TEST_ASSERT_EQUAL_STRING("BAW", day.airlines[0].code);
+  TEST_ASSERT_EQUAL_STRING("British Airways", day.airlines[0].name);
+  TEST_ASSERT_EQUAL_STRING("EZY", day.airlines[1].code);
+  TEST_ASSERT_EQUAL_STRING("", day.airlines[1].name);  // shown as the prefix
+  TEST_ASSERT_EQUAL_STRING("NCE", day.destinations[0].code);
+  TEST_ASSERT_EQUAL_UINT16(2, day.destinations[0].count);
+  TEST_ASSERT_EQUAL_STRING("AMS", day.destinations[1].code);
+  TEST_ASSERT_EQUAL_UINT16(1, day.destinations[1].count);
+  TEST_ASSERT_EQUAL_UINT16(0, day.destinations[2].count);
+}
+
+void local_date_resets_all_counts() {
+  fd::DailyStats stats;
+  const auto ac = sample(1, "AAA123", "A320");
+  stats.observe(ac);
+  TEST_ASSERT_EQUAL_UINT16(0, stats.summary().unique);  // no date yet
 
   stats.setDate(20261231);
-  stats.observe(first);
+  stats.observe(ac);
+  stats.observeRoute(ac, route("Alpha Air", "NCE"));
   stats.setDate(20261231);
-  auto second = sample(2, "ZZZ12");
-  second.hasGroundSpeed = true;
-  second.groundSpeedKt = 325.5f;
-  stats.observe(second);
-  auto third = sample(3, "ZZZ13");
-  third.hasAltitude = true;
-  third.altitudeFt = 900;
-  third.hasGroundSpeed = true;
-  third.groundSpeedKt = std::numeric_limits<float>::infinity();
-  stats.observe(third);
-  const auto before = stats.summary();
-  TEST_ASSERT_EQUAL_UINT16(3, before.unique);
-  TEST_ASSERT_EQUAL_STRING("ZZZ13", before.lowest.callsign);
-  TEST_ASSERT_EQUAL_INT32(900, before.lowest.altitudeFt);
-  TEST_ASSERT_EQUAL_STRING("ZZZ12", before.fastest.callsign);
-  TEST_ASSERT_EQUAL_FLOAT(325.5f, before.fastest.groundSpeedKt);
+  TEST_ASSERT_EQUAL_UINT16(1, stats.summary().destinations[0].count);
 
   stats.setDate(20270101);
   const auto after = stats.summary();
@@ -74,29 +85,25 @@ void local_date_resets_counts_and_pass_records() {
   TEST_ASSERT_EQUAL_UINT16(0, after.unique);
   TEST_ASSERT_EQUAL_UINT16(0, after.airlines[0].count);
   TEST_ASSERT_EQUAL_UINT16(0, after.types[0].count);
-  TEST_ASSERT_FALSE(after.lowest.hasAltitude);
-  TEST_ASSERT_FALSE(after.fastest.hasGroundSpeed);
-  stats.observe(first);
+  TEST_ASSERT_EQUAL_UINT16(0, after.destinations[0].count);
+  stats.observe(ac);
   TEST_ASSERT_EQUAL_UINT16(1, stats.summary().unique);
 }
 
-void bounded_storage_keeps_known_ids_and_updates_extremes() {
+void bounded_storage_keeps_known_ids() {
   fd::DailyStats stats;
   stats.setDate(20261221);
   for (unsigned i = 0; i < fd::DailyStats::kMaxUnique; ++i) stats.observe(sample(i));
   TEST_ASSERT_FALSE(stats.summary().uniqueLimited);
   stats.observe(sample(0, "AAA123"));
   TEST_ASSERT_FALSE(stats.summary().uniqueLimited);
-  auto overflow = sample(fd::DailyStats::kMaxUnique, "ZZZ12");
-  overflow.hasAltitude = true;
-  overflow.altitudeFt = 700;
-  stats.observe(overflow);
+  stats.observe(sample(fd::DailyStats::kMaxUnique, "ZZZ12"));
   const auto day = stats.summary();
   TEST_ASSERT_EQUAL_UINT16(fd::DailyStats::kMaxUnique, day.unique);
   TEST_ASSERT_TRUE(day.uniqueLimited);
   TEST_ASSERT_TRUE(day.ranksLimited);
   TEST_ASSERT_EQUAL_STRING("AAA", day.airlines[0].code);
-  TEST_ASSERT_EQUAL_STRING("ZZZ12", day.lowest.callsign);
+  TEST_ASSERT_EQUAL_UINT16(0, day.airlines[1].count);
 }
 
 void parser_counts_all_accepted_aircraft_not_just_displayed_rows() {
@@ -108,9 +115,8 @@ void parser_counts_all_accepted_aircraft_not_just_displayed_rows() {
   body += R"({"hex":"abc123","lat":0,"lon":1},{"hex":"def123","lat":0,"lon":0,"seen_pos":90})";
   for (int i = 0; i <= fd::kMaxAircraft; ++i) {
     char entry[100];
-    std::snprintf(entry, sizeof(entry), R"(,{"hex":"%06x","lat":0,"lon":%s,"alt_baro":%d})",
-                  static_cast<unsigned>(i), i == fd::kMaxAircraft ? "0.1" : "0.01",
-                  i == fd::kMaxAircraft ? 500 : 1000);
+    std::snprintf(entry, sizeof(entry), R"(,{"hex":"%06x","lat":0,"lon":%s,"alt_baro":1000})",
+                  static_cast<unsigned>(i), i == fd::kMaxAircraft ? "0.1" : "0.01");
     body += entry;
   }
   TEST_ASSERT_FALSE(fd::parseAdsbResponse(body, opts, list, &stats).valid);
@@ -119,7 +125,6 @@ void parser_counts_all_accepted_aircraft_not_just_displayed_rows() {
   TEST_ASSERT_TRUE(fd::parseAdsbResponse(body, opts, list, &stats).valid);
   TEST_ASSERT_EQUAL_INT(fd::kMaxAircraft, list.count);
   TEST_ASSERT_EQUAL_UINT16(fd::kMaxAircraft + 1, stats.summary().unique);
-  TEST_ASSERT_EQUAL_INT32(500, stats.summary().lowest.altitudeFt);
 }
 
 }  // namespace
@@ -130,8 +135,9 @@ void tearDown() {}
 int main() {
   UNITY_BEGIN();
   RUN_TEST(unique_and_ranked_by_first_known_metadata_per_hex);
-  RUN_TEST(local_date_resets_counts_and_pass_records);
-  RUN_TEST(bounded_storage_keeps_known_ids_and_updates_extremes);
+  RUN_TEST(routes_name_airlines_and_count_destinations_once_per_aircraft);
+  RUN_TEST(local_date_resets_all_counts);
+  RUN_TEST(bounded_storage_keeps_known_ids);
   RUN_TEST(parser_counts_all_accepted_aircraft_not_just_displayed_rows);
   return UNITY_END();
 }

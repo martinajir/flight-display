@@ -360,7 +360,11 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   if (mapView) {
 #if SHOW_BASEMAP
     if (drawBasemap()) {
-      text(kMapPanelX + 14, kBannerTop - 6, "\xc2\xa9 OpenStreetMap contributors", u8g2_font_helvR08_tf);
+      // Bottom-left of the map, outside the radar rings; white backing keeps it readable over map lines.
+      const char* credit = "\xc2\xa9 OpenStreetMap contributors";
+      u8g2.setFont(u8g2_font_helvR08_tf);
+      epd.fillRect(0, kH - 14, textWidth(credit) + 8, 14, GxEPD_WHITE);
+      text(4, kH - 4, credit, u8g2_font_helvR08_tf);
     }
 #endif
     drawRadar(m);
@@ -404,28 +408,20 @@ void drawDailyStats(const fd::DailySummary& stats) {
 
   text(16, 76, "UNIQUE AIRCRAFT", u8g2_font_helvB12_tf);
   text(16, 126, std::to_string(stats.unique) + (stats.uniqueLimited ? "+" : ""), u8g2_font_helvB24_tf);
-  const auto drawRank = [](int x, const char* label, const fd::DailyRank* entries) {
-    text(x, 76, label, u8g2_font_helvB12_tf);
+  // Each ranking: label, then up to three names (or codes) with counts right-aligned at x + w.
+  const auto drawRank = [](int x, int w, const char* label, const fd::DailyRank* entries) {
+    text(x, 76, label, u8g2_font_helvB12_tf, w);
     if (!entries[0].count) text(x, 109, "--", u8g2_font_helvR14_tf);
     for (int i = 0; i < fd::kDailyRankSize && entries[i].count; ++i) {
       const int y = 109 + i * 35;
-      text(x, y, entries[i].code, u8g2_font_helvB14_tf, 113);
-      textRight(x + 159, y, std::to_string(entries[i].count), u8g2_font_helvR14_tf);
+      text(x, y, entries[i].name[0] ? entries[i].name : entries[i].code, u8g2_font_helvB14_tf, w - 46);
+      textRight(x + w, y, std::to_string(entries[i].count), u8g2_font_helvR14_tf);
     }
   };
-  drawRank(195, "TOP AIRLINES", stats.airlines);
-  drawRank(392, "TOP AIRCRAFT TYPES", stats.types);
-  if (stats.ranksLimited) text(195, 218, "Rankings limited by storage", u8g2_font_helvR10_tf);
-
-  constexpr int x = 588;
-  text(x, 76, "LOWEST PASS", u8g2_font_helvB12_tf);
-  text(x, 109, stats.lowest.hasAltitude ? std::string(fd::displayIdent(stats.lowest)) + "  " +
-                 fd::formatAltitude(stats.lowest) : "--", u8g2_font_helvB14_tf, kW - x - 16);
-  text(x, 147, "FASTEST PASS", u8g2_font_helvB12_tf);
-  char speed[24];
-  snprintf(speed, sizeof(speed), "%.0f kt", stats.fastest.groundSpeedKt);
-  text(x, 180, stats.fastest.hasGroundSpeed ? std::string(fd::displayIdent(stats.fastest)) + "  " + speed : "--",
-       u8g2_font_helvB14_tf, kW - x - 16);
+  drawRank(176, 236, "TOP AIRLINES", stats.airlines);
+  drawRank(444, 146, "TOP TYPES", stats.types);
+  drawRank(622, 154, "TOP DESTINATIONS", stats.destinations);
+  if (stats.ranksLimited) text(176, 218, "Rankings limited by storage", u8g2_font_helvR10_tf);
 }
 
 template <typename Draw>

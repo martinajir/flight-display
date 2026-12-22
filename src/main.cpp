@@ -140,14 +140,14 @@ bool applyInput() {
     status.userSelected = status.snapshot.count > 0;
     Serial.printf("[ui] menu -> nearest: %s (%s view)\n", highlightLabel(), viewName());
   }
-  const auto advance = [](unsigned presses, const char* control) {
-    if (!presses) return;
-    constexpr unsigned count = static_cast<unsigned>(View::Stats) + 1;
-    view = static_cast<View>((static_cast<unsigned>(view) + presses % count) % count);
-    Serial.printf("[ui] %s -> %s view (highlight: %s)\n", control, viewName(), highlightLabel());
-  };
-  advance(clicks, "knob click");
-  advance(exits, "exit");
+  if (clicks % 2 != 0 || (clicks != 0 && view == View::Stats)) {  // the knob never opens stats
+    view = view == View::Overview ? View::Map : View::Overview;
+    Serial.printf("[ui] knob click -> %s view (highlight: %s)\n", viewName(), highlightLabel());
+  }
+  if (exits != 0) {  // EXIT cycles overview -> map -> stats
+    view = static_cast<View>((static_cast<unsigned>(view) + exits) % 3);
+    Serial.printf("[ui] exit -> %s view (highlight: %s)\n", viewName(), highlightLabel());
+  }
   return hasInput;
 }
 
@@ -314,6 +314,16 @@ void updateFlightTimes() {
                 times.arr[0] ? times.arr : "--", timesCount, kTimesBudget);
 }
 
+// Adds airline names and destinations from cached adsbdb routes (no extra requests) to
+// today's stats; each aircraft's destination is counted once.
+void recordDailyRoutes() {
+  const uint64_t now = nowMs();
+  for (int i = 0; i < status.snapshot.count; ++i) {
+    const fd::Aircraft& ac = status.snapshot.items[i];
+    if (const fd::RouteInfo* route = routeCache.find(ac.callsign, now)) daily.observeRoute(ac, *route);
+  }
+}
+
 fd::ScreenModel currentModel(uint64_t now) {
   if (const fd::Aircraft* ac = overhead.aircraft()) {
     return fd::buildOverheadModel(*ac, routeCache.find(ac->callsign, now), overheadSource, overheadTime);
@@ -404,6 +414,7 @@ void loop() {
         if (applyInput()) maybeRedraw();
       }
       updateListedRoutes();
+      recordDailyRoutes();
       updateFlightTimes();
     }
   }

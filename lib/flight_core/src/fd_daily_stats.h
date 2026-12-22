@@ -1,13 +1,15 @@
 #pragma once
 
 #include "fd_aircraft.h"
+#include "fd_route.h"
 
 namespace fd {
 
 constexpr int kDailyRankSize = 3;
 
 struct DailyRank {
-  char code[8] = "";
+  char code[8] = "";   // airline ICAO prefix, aircraft type or destination airport
+  char name[24] = "";  // airline name from adsbdb, if known (truncated)
   uint16_t count = 0;
 };
 
@@ -18,16 +20,18 @@ struct DailySummary {
   bool ranksLimited = false;
   DailyRank airlines[kDailyRankSize];
   DailyRank types[kDailyRankSize];
-  Aircraft lowest;
-  Aircraft fastest;
+  DailyRank destinations[kDailyRankSize];
 };
 
+// Today's counts; each aircraft (by hex) is counted at most once per table.
 class DailyStats {
  public:
   static constexpr unsigned kMaxUnique = 4096;
 
   void setDate(int localDate);
   void observe(const Aircraft& ac);
+  // Adds the airline name and destination once a route is known for an observed aircraft.
+  void observeRoute(const Aircraft& ac, const RouteInfo& route);
   DailySummary summary() const;
   uint32_t revision() const { return revision_; }
 
@@ -36,11 +40,15 @@ class DailyStats {
     char hex[8] = "";
     bool airlineCounted = false;
     bool typeCounted = false;
+    bool destCounted = false;
   };
 
+  Seen* find(const char* hex, bool insert);
+
   Seen seen_[kMaxUnique];
-  DailyRank airlines_[256];
-  DailyRank types_[512];
+  DailyRank airlines_[128];
+  DailyRank types_[256];
+  DailyRank destinations_[256];
   DailySummary day_;
   uint32_t revision_ = 0;
 };
