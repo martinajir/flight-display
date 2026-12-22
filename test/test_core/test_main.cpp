@@ -194,6 +194,7 @@ void test_normalise_callsign() {
 void test_adsbdb_route_parsing() {
   RouteInfo r;
   TEST_ASSERT_EQUAL(RouteParse::Found, parseAdsbdbRoute(200, kAdsbdbFound, r));
+  TEST_ASSERT_EQUAL_STRING("BA352", r.flightIata);
   TEST_ASSERT_EQUAL_STRING("British Airways", r.airline);
   TEST_ASSERT_EQUAL_STRING("LHR", r.originIata);
   TEST_ASSERT_EQUAL_STRING("London", r.originCity);

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "fd_aircraft.h"
+#include "fd_flight_times.h"
 #include "fd_route.h"
 #include "fd_scheduler.h"
 #include "fd_trail.h"
@@ -24,8 +25,12 @@ struct AppStatus {
   double radiusKm = 15.0;
   // The aircraft shown in detail ("hero"): an index into snapshot, 0 = nearest.
   int highlighted = 0;
+  // Set by a knob step or MENU; cleared when the hero falls back to the nearest because
+  // the selected plane left. Only a user-selected hero gets flight times.
+  bool userSelected = false;
   const RouteInfo* routes[kMaxAircraft] = {};  // per snapshot item, if known (listed rows only)
   const Trail* heroTrail = nullptr;            // recent positions of the hero, if tracked
+  const FlightTimes* heroTimes = nullptr;      // times for a user-selected hero only
   char lastSeenCallsign[9] = "";               // most recent hero, for the empty-sky screen
   char lastSeenTime[6] = "";
 };
@@ -60,6 +65,7 @@ struct ScreenModel {
   std::string originCode, originCity, destCode, destCity;  // empty if route unknown
   std::string heroAircraft;  // "A320  G-EUYM"
   std::string heroAlt, heroSpeed, heroDist, heroDir;
+  std::string heroDep, heroArr;
 
   // Flights: side list (a window into the distance-ordered snapshot)
   std::string listHeader;

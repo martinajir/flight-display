@@ -103,7 +103,8 @@ HttpResult httpsGet(const char* url, const char* apiKey) {
     } else {
       strlcpy(res.error, HTTPClient::errorToString(res.status).c_str(), sizeof(res.error));
     }
-    if (tlsErr) Serial.printf("[tls] %s: mbedtls error -0x%04X\n", url, -tlsErr);
+    if (tlsErr) Serial.printf("[tls] %.*s: mbedtls error -0x%04X\n", static_cast<int>(strcspn(url, "?")), url,
+                              -tlsErr);
     http.end();
     return res;
   }

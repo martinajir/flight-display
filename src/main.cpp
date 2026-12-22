@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 
 #include <algorithm>
 #include <atomic>
@@ -20,6 +21,8 @@
 static_assert(HOME_LAT >= -90.0 && HOME_LAT <= 90.0, "HOME_LAT out of range");
 static_assert(HOME_LON >= -180.0 && HOME_LON <= 180.0, "HOME_LON out of range");
 static_assert(RADIUS_KM > 0 && RADIUS_KM <= 100, "RADIUS_KM should be in (0, 100]");
+static_assert(AIRLABS_DAILY_BUDGET >= 0 && AIRLABS_DAILY_BUDGET <= fd::kMaxTimesDailyBudget,
+              "AIRLABS_DAILY_BUDGET must be in [0, 30]");
 
 // The default 8 KB is tight once a TLS handshake, JSON parsing and rendering share loop().
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
@@ -29,6 +32,14 @@ namespace {
 fd::FilterOptions filterOpts;
 fd::FetchPlanner planner(POLL_INTERVAL_S * 1000UL, ADSBLOL_DAILY_BUDGET);
 fd::RouteCache routeCache;
+constexpr unsigned kTimesBudget = AIRLABS_DAILY_BUDGET;
+constexpr bool kTimesEnabled = AIRLABS_API_KEY[0] && kTimesBudget > 0;
+fd::FlightTimesCache timesCache;
+// AirLabs: at least 2 min between lookups, backoff from 5 min up to 1 h on failures.
+fd::SourceGate timesGate(120000, 5 * 60 * 1000, 60 * 60 * 1000);
+Preferences timesPrefs;  // UTC day and request count, so restarts can't reset the budget
+uint32_t timesDay = 0;
+unsigned timesCount = 0;
 // adsbdb: at most one lookup per 2 s, backoff from 2 min (or Retry-After) on failures.
 fd::SourceGate routeGate(2000, 120000, 1800000);
 fd::AppStatus status;
@@ -101,7 +112,8 @@ bool applyInput() {
   const bool hasInput = steps != 0 || clicks != 0 || nearest || back;
   if (hasInput && overhead.aircraft()) {
     const int highlight = overhead.dismiss(status.snapshot, nowMs());
-    if (highlight >= 0) status.highlighted = highlight;
+    // A user selection stays until its plane leaves; only the automatic highlight follows the alert.
+    if (highlight >= 0 && !status.userSelected) status.highlighted = highlight;
     Serial.printf("[ui] overhead dismissed -> %s view (highlight: %s)\n",
                   mapView ? "map" : "overview", highlightLabel());
     return true;
@@ -111,8 +123,9 @@ bool applyInput() {
     Serial.printf("[ui] knob %s -> highlight %s (%d/%d)\n", steps < 0 ? "up" : "down", highlightLabel(),
                   status.highlighted + 1, status.snapshot.count);
   }
-  if (nearest) {  // stays in the current view
+  if (nearest) {  // stays in the current view; counts as a user selection
     status.highlighted = 0;
+    status.userSelected = status.snapshot.count > 0;
     Serial.printf("[ui] menu -> nearest: %s (%s view)\n", highlightLabel(), mapView ? "map" : "overview");
   }
   if (clicks % 2 != 0) {
@@ -240,6 +253,53 @@ bool clearExpiredOverhead(uint64_t now) {
   return true;
 }
 
+void beginTimes() {
+  if (!kTimesEnabled) return;
+  timesPrefs.begin("airlabs");
+  timesDay = timesPrefs.getUInt("day");
+  timesCount = timesPrefs.getUInt("count");
+}
+
+void updateFlightTimes() {
+  // Only a plane the user picked with the knob or MENU, never the default or overhead alert.
+  if (!kTimesEnabled || !status.userSelected || overhead.aircraft() || !timesGate.ready(nowMs())) return;
+  if (!status.hasSnapshot || nowMs() - status.snapshotMs > status.staleAfterMs) return;
+  const fd::Aircraft* ac = fd::heroAircraft(status);
+  const int64_t epoch = net::epochNow();
+  if (!ac || !ac->callsign[0] || !epoch || timesCache.find(ac->callsign, epoch)) return;
+  // AirLabs matches IATA flight numbers more reliably; wait for adsbdb's route to supply one.
+  const fd::RouteInfo* route = routeCache.find(ac->callsign, nowMs());
+  if (!route || !route->flightIata[0]) return;
+  const unsigned used = fd::timesUsedToday(timesDay, timesCount, epoch);
+  if (used >= kTimesBudget) return;
+  timesDay = epoch / 86400;
+  timesCount = used + 1;
+  timesPrefs.putUInt("day", timesDay);
+  timesPrefs.putUInt("count", timesCount);
+
+  const char* cs = ac->callsign;
+  const char* iata = route->flightIata;
+  const String url = String("https://airlabs.co/api/v9/flight?flight_iata=") + iata +
+                     "&api_key=" AIRLABS_API_KEY;
+  timesGate.onAttempt(nowMs());
+  const net::HttpResult res = net::httpsGet(url.c_str(), nullptr);
+  fd::FlightTimes times;
+  const fd::TimesResult result = fd::parseFlightTimes(res.status, res.body.c_str(), times);
+  if (result == fd::TimesResult::Error) {
+    const bool limited = res.status == 429 || res.body.indexOf("_limit_exceeded") >= 0;
+    // Retry-After is already capped at 1 h.
+    const uint32_t wait = limited ? (res.retryAfterMs ? res.retryAfterMs : 3600000) : res.retryAfterMs;
+    timesGate.onFailure(nowMs(), wait, res.status >= 400 && res.status < 500);
+    Serial.printf("[times] %s (%s): lookup failed (HTTP %d %s)%s, backing off (%u/%u today)\n", cs, iata, res.status,
+                  res.error, limited ? ", rate limited" : "", timesCount, kTimesBudget);
+    return;
+  }
+  timesGate.onSuccess();
+  timesCache.record(cs, epoch, times);
+  Serial.printf("[times] %s (%s): dep %s arr %s (%u/%u today)\n", cs, iata, times.dep[0] ? times.dep : "--",
+                times.arr[0] ? times.arr : "--", timesCount, kTimesBudget);
+}
+
 fd::ScreenModel currentModel(uint64_t now) {
   if (const fd::Aircraft* ac = overhead.aircraft()) {
     return fd::buildOverheadModel(*ac, routeCache.find(ac->callsign, now), overheadSource, overheadTime);
@@ -253,6 +313,7 @@ fd::ScreenModel currentModel(uint64_t now) {
     status.routes[i] = routeCache.find(status.snapshot.items[i].callsign, now);
   }
   status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
+  status.heroTimes = hero && status.userSelected ? timesCache.find(hero->callsign, net::epochNow()) : nullptr;
   return fd::buildScreenModel(status);
 }
 
@@ -296,6 +357,7 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(BTN_EXIT), onExitEdge, CHANGE);
 
   display::begin();
+  beginTimes();
   maybeRedraw();
   net::begin();
 }
@@ -317,6 +379,7 @@ void loop() {
         if (applyInput()) maybeRedraw();
       }
       updateListedRoutes();
+      updateFlightTimes();
     }
   }
   applyInput();

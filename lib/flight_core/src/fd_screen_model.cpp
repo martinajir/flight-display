@@ -59,6 +59,16 @@ void fillHero(ScreenModel& m, const Aircraft& hero, const RouteInfo* route) {
   m.heroDir = buf;
 }
 
+void fillTimes(ScreenModel& m, const FlightTimes* times) {
+  if (!times) return;
+  if (times->dep[0]) m.heroDep = std::string("Dep ") + times->dep;
+  if (times->arr[0]) m.heroArr = std::string("Arr ") + times->arr;
+  if (times->dep[0] || times->arr[0]) {
+    if (!m.credit.empty()) m.credit += " | ";
+    m.credit += "Times: AirLabs (airport local)";
+  }
+}
+
 }  // namespace
 
 std::string formatRadiusKm(double km) {
@@ -108,7 +118,7 @@ std::string ScreenModel::contentKey(bool mapView) const {
   if (blipCount > 0) k += std::to_string(blips[highlight].trackDeg);  // hero plane icon
   for (const std::string* s : {&headline, &detail, &heroIdent, &heroAirline, &originCode, &originCity, &destCode,
                                &destCity, &heroAircraft, &heroAlt, &heroSpeed, &heroDist, &heroDir, &listHeader,
-                               &banner, &credit}) {
+                               &banner, &credit, &heroDep, &heroArr}) {
     add(*s);
   }
   for (int i = 0; i < rowCount; ++i) {
@@ -149,14 +159,17 @@ const Aircraft* heroAircraft(const AppStatus& st) {
 void replaceSnapshot(AppStatus& st, const NearbyList& list) {
   const Aircraft* previous = heroAircraft(st);
   st.highlighted = 0;
+  bool kept = false;
   if (previous && previous->hex[0]) {
     for (int i = 0; i < list.count; ++i) {
       if (std::strcmp(previous->hex, list.items[i].hex) == 0) {
         st.highlighted = i;
+        kept = true;
         break;
       }
     }
   }
+  st.userSelected = st.userSelected && kept;
   st.snapshot = list;
 }
 
@@ -167,7 +180,9 @@ int firstListed(const AppStatus& st) {
 
 void stepHighlight(AppStatus& st, int steps) {
   const int count = st.snapshot.count;
-  if (count > 0) st.highlighted = (st.highlighted + steps % count + count) % count;
+  if (count <= 0) return;
+  st.highlighted = (st.highlighted + steps % count + count) % count;
+  st.userSelected = true;
 }
 
 ScreenModel buildScreenModel(const AppStatus& st) {
@@ -262,6 +277,7 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     r.dist = formatDistanceKm(ac.distanceKm);
   }
   if (anyRoute) m.credit += " | Routes: adsbdb.com";
+  fillTimes(m, st.heroTimes);
   m.radiusKm = st.radiusKm;
   for (int i = 0; i < list.count; ++i) {
     MapBlip& b = m.blips[m.blipCount++];
