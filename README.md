@@ -28,7 +28,7 @@ EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK
 | [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
 | [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
 | [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the overhead card and overview list (alert first, then highlight) | At most one new lookup after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
-| [AirLabs](https://airlabs.co/docs/flight) (`/api/v9/flight?flight_icao=...`) | Optional departure and arrival times for a plane you select with the knob or MENU | Personal use, API key required. At most 30 requests per UTC day per device and at least 2 minutes between requests. |
+| [AirLabs](https://airlabs.co/docs/flight) (`/api/v9/flight?flight_iata=...`) | Optional departure and arrival times for a plane you select with the knob or MENU | Personal use, API key required. At most 30 requests per UTC day per device and at least 2 minutes between requests. |
 
 The screen footer always credits the source of the data currently shown
 (`Data: adsb.fi` or `Data: adsb.lol (ODbL)`, plus `Routes: adsbdb.com` when a route is shown).
@@ -59,7 +59,7 @@ The APIs take a whole number of nautical miles, so the firmware queries
 
 ### Optional departure and arrival times
 
-Set `#define AIRLABS_API_KEY "your-key"` ([free key](https://airlabs.co/account)) in the gitignored `include/secrets.h` and reflash; leave it unset to disable. After you pick a plane with the knob or MENU, the hero panels show its scheduled `Dep`/`Arr` times in each **airport's local time**, looked up by callsign. The default nearest highlight and the overhead card never trigger a lookup or show times; a selection lasts until that plane leaves.
+Set `#define AIRLABS_API_KEY "your-key"` ([free key](https://airlabs.co/account)) in the gitignored `include/secrets.h` and reflash; leave it unset to disable. After you pick a plane with the knob or MENU, the hero panels show its scheduled `Dep`/`Arr` times in each **airport's local time**, looked up by the IATA flight number from adsbdb (e.g. `BA905` for `BAW905U`); planes without one are skipped without spending a call. The default nearest highlight and the overhead card never trigger a lookup or show times; a selection lasts until that plane leaves.
 Results and misses are cached for 6 h, lookups are at least 2 minutes apart, and errors or rate limits back off (1 h on 429).
 `AIRLABS_DAILY_BUDGET` (default and maximum 30 per UTC day, at most 930 in a month, under the free 1,000) is stored in flash so restarts can't reset it; unused calls don't carry over. Serial `[times]` lines show each result and the day's count.
 

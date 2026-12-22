@@ -7,6 +7,7 @@
 namespace fd {
 
 struct RouteInfo {
+  char flightIata[9] = "";  // IATA flight number, e.g. "BA352" (empty if unknown)
   char airline[40] = "";
   char originIata[5] = "";   // falls back to ICAO code if no IATA code
   char originCity[32] = "";

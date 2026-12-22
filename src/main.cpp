@@ -267,6 +267,9 @@ void updateFlightTimes() {
   const fd::Aircraft* ac = fd::heroAircraft(status);
   const int64_t epoch = net::epochNow();
   if (!ac || !ac->callsign[0] || !epoch || timesCache.find(ac->callsign, epoch)) return;
+  // AirLabs matches IATA flight numbers more reliably; wait for adsbdb's route to supply one.
+  const fd::RouteInfo* route = routeCache.find(ac->callsign, nowMs());
+  if (!route || !route->flightIata[0]) return;
   const unsigned used = fd::timesUsedToday(timesDay, timesCount, epoch);
   if (used >= kTimesBudget) return;
   timesDay = epoch / 86400;
@@ -275,7 +278,9 @@ void updateFlightTimes() {
   timesPrefs.putUInt("count", timesCount);
 
   const char* cs = ac->callsign;
-  const String url = String("https://airlabs.co/api/v9/flight?flight_icao=") + cs + "&api_key=" AIRLABS_API_KEY;
+  const char* iata = route->flightIata;
+  const String url = String("https://airlabs.co/api/v9/flight?flight_iata=") + iata +
+                     "&api_key=" AIRLABS_API_KEY;
   timesGate.onAttempt(nowMs());
   const net::HttpResult res = net::httpsGet(url.c_str(), nullptr);
   fd::FlightTimes times;
@@ -285,13 +290,13 @@ void updateFlightTimes() {
     // Retry-After is already capped at 1 h.
     const uint32_t wait = limited ? (res.retryAfterMs ? res.retryAfterMs : 3600000) : res.retryAfterMs;
     timesGate.onFailure(nowMs(), wait, res.status >= 400 && res.status < 500);
-    Serial.printf("[times] %s: lookup failed (HTTP %d %s)%s, backing off (%u/%u today)\n", cs, res.status,
+    Serial.printf("[times] %s (%s): lookup failed (HTTP %d %s)%s, backing off (%u/%u today)\n", cs, iata, res.status,
                   res.error, limited ? ", rate limited" : "", timesCount, kTimesBudget);
     return;
   }
   timesGate.onSuccess();
   timesCache.record(cs, epoch, times);
-  Serial.printf("[times] %s: dep %s arr %s (%u/%u today)\n", cs, times.dep[0] ? times.dep : "--",
+  Serial.printf("[times] %s (%s): dep %s arr %s (%u/%u today)\n", cs, iata, times.dep[0] ? times.dep : "--",
                 times.arr[0] ? times.arr : "--", timesCount, kTimesBudget);
 }
 

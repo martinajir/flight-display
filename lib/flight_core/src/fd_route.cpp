@@ -44,6 +44,7 @@ RouteParse interpretAdsbdbRoute(int httpStatus, JsonVariantConst root, RouteInfo
   JsonVariantConst origin = fr["origin"];
   JsonVariantConst dest = fr["destination"];
   if (!origin.is<JsonObjectConst>() || !dest.is<JsonObjectConst>()) return RouteParse::NotFound;
+  copyUtf8(out.flightIata, sizeof(out.flightIata), fr["callsign_iata"] | "");
   copyUtf8(out.airline, sizeof(out.airline), fr["airline"]["name"] | "");
   airportCode(origin, out.originIata, sizeof(out.originIata));
   copyUtf8(out.originCity, sizeof(out.originCity), origin["municipality"] | "");
