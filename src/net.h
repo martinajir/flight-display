@@ -23,6 +23,6 @@ struct HttpResult {
 };
 
 // HTTPS GET (HTTP/1.1). Encrypted, but the server certificate is not verified.
-HttpResult httpsGet(const char* url, const char* apiKey, uint32_t maxRetryAfterMs = 3600000);
+HttpResult httpsGet(const char* url, const char* apiKey);
 
 }  // namespace net

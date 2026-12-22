@@ -59,27 +59,9 @@ The APIs take a whole number of nautical miles, so the firmware queries
 
 ### Optional departure and arrival times
 
-Get an [AirLabs API key](https://airlabs.co/account) and set
-`#define AIRLABS_API_KEY "your-key"` in the gitignored `include/secrets.h`, then rebuild
-and flash. Leave the key empty or unset to make no requests and show no times.
-
-The overview and radar hero panels and the overhead card show `Dep` and `Arr` in their
-respective **airport-local times**, not the device's `TZ_INFO`. The free tier provides
-scheduled times. If AirLabs also returns estimated (`e`) or actual (`a`) times or a delay
-(`+15m`), the panel shows those too. The footer credits AirLabs when times are shown.
-
-Only the on-screen hero is queried, by its ADS-B callsign (`flight_icao`); list rows never
-trigger a lookup. AirLabs returns its closest match by flight number, so coverage and match
-accuracy can vary. Results and misses are cached in memory for six hours (or until the
-reported arrival if a timestamp is available, bounded to 30 minutes–12 hours). Missing times
-do not trigger retries within that window. Requests back off on errors and rate limits,
-and serial `[times]` lines show results and the day's usage, never the key.
-
-The daily counter is committed to flash before each attempt, so restarts and failures
-cannot bypass it. It resets at UTC midnight without carrying unused calls forward.
-The cap of 30/day uses at most 930 requests in a 31-day calendar month; set
-`AIRLABS_DAILY_BUDGET` from 0 to 30 to reduce or disable it. Use a dedicated key for
-one display, or divide the budget across all devices and other uses of the same key.
+Set `#define AIRLABS_API_KEY "your-key"` ([free key](https://airlabs.co/account)) in the gitignored `include/secrets.h` and reflash; leave it unset to disable. The hero panels and overhead card then show scheduled `Dep`/`Arr` times in each **airport's local time**, looked up by callsign for the highlighted aircraft only.
+Results and misses are cached for 6 h, lookups are at least 2 minutes apart, and errors or rate limits back off (1 h on 429).
+`AIRLABS_DAILY_BUDGET` (default and maximum 30 per UTC day, at most 930 in a month, under the free 1,000) is stored in flash so restarts can't reset it; unused calls don't carry over. Serial `[times]` lines show each result and the day's count.
 
 ### Overview list
 

@@ -1,9 +1,9 @@
 #include <Arduino.h>
+#include <Preferences.h>
 
 #include <algorithm>
 #include <atomic>
 #include <iterator>
-#include <nvs.h>
 #include <string>
 
 #include "config.h"
@@ -32,12 +32,14 @@ namespace {
 fd::FilterOptions filterOpts;
 fd::FetchPlanner planner(POLL_INTERVAL_S * 1000UL, ADSBLOL_DAILY_BUDGET);
 fd::RouteCache routeCache;
-constexpr bool kTimesEnabled = AIRLABS_API_KEY[0] && AIRLABS_DAILY_BUDGET > 0;
+constexpr unsigned kTimesBudget = AIRLABS_DAILY_BUDGET;
+constexpr bool kTimesEnabled = AIRLABS_API_KEY[0] && kTimesBudget > 0;
 fd::FlightTimesCache timesCache;
-fd::SourceGate timesGate(fd::kTimesRequestSpacingS * 1000, 5 * 60 * 1000, 60 * 60 * 1000);
-nvs_handle_t timesNvs;
-bool timesQuotaReady = false;
-uint64_t timesQuota = 0;
+// AirLabs: at least 2 min between lookups, backoff from 5 min up to 1 h on failures.
+fd::SourceGate timesGate(120000, 5 * 60 * 1000, 60 * 60 * 1000);
+Preferences timesPrefs;  // UTC day and request count, so restarts can't reset the budget
+uint32_t timesDay = 0;
+unsigned timesCount = 0;
 // adsbdb: at most one lookup per 2 s, backoff from 2 min (or Retry-After) on failures.
 fd::SourceGate routeGate(2000, 120000, 1800000);
 fd::AppStatus status;
@@ -251,68 +253,52 @@ bool clearExpiredOverhead(uint64_t now) {
 
 void beginTimes() {
   if (!kTimesEnabled) return;
-  esp_err_t error = nvs_open("airlabs", NVS_READWRITE, &timesNvs);
-  if (error == ESP_OK) {
-    error = nvs_get_u64(timesNvs, "quota", &timesQuota);
-    timesQuotaReady = error == ESP_OK || error == ESP_ERR_NVS_NOT_FOUND;
-    if (!timesQuotaReady) nvs_close(timesNvs);
-  }
-  if (!timesQuotaReady) Serial.printf("[times] quota storage unavailable (%s); lookups disabled\n",
-                                      esp_err_to_name(error));
+  timesPrefs.begin("airlabs");
+  timesDay = timesPrefs.getUInt("day");
+  timesCount = timesPrefs.getUInt("count");
 }
 
 void updateFlightTimes() {
-  if (!timesQuotaReady || !timesGate.ready(nowMs())) return;
+  if (!kTimesEnabled || !timesGate.ready(nowMs())) return;
   const fd::Aircraft* ac = overhead.aircraft();
   if (!ac && status.hasSnapshot && nowMs() - status.snapshotMs <= status.staleAfterMs) {
     ac = fd::heroAircraft(status);
   }
   const int64_t epoch = net::epochNow();
-  if (!ac || !ac->callsign[0] || !epoch || timesCache.contains(ac->callsign, epoch)) return;
-  const uint64_t reservation = fd::reserveTimesRequest(timesQuota, epoch, AIRLABS_DAILY_BUDGET);
-  if (!reservation) return;
-  esp_err_t error = nvs_set_u64(timesNvs, "quota", reservation);
-  if (error == ESP_OK) error = nvs_commit(timesNvs);
-  if (error != ESP_OK) {
-    timesQuotaReady = false;
-    nvs_close(timesNvs);
-    Serial.printf("[times] could not save quota (%s); lookups disabled\n", esp_err_to_name(error));
-    return;
-  }
-  timesQuota = reservation;
-  const String url = String("https://airlabs.co/api/v9/flight?flight_icao=") + ac->callsign + "&api_key=" AIRLABS_API_KEY;
+  if (!ac || !ac->callsign[0] || !epoch || timesCache.find(ac->callsign, epoch)) return;
+  const unsigned used = fd::timesUsedToday(timesDay, timesCount, epoch);
+  if (used >= kTimesBudget) return;
+  timesDay = epoch / 86400;
+  timesCount = used + 1;
+  timesPrefs.putUInt("day", timesDay);
+  timesPrefs.putUInt("count", timesCount);
+
+  const char* cs = ac->callsign;
+  const String url = String("https://airlabs.co/api/v9/flight?flight_icao=") + cs + "&api_key=" AIRLABS_API_KEY;
   timesGate.onAttempt(nowMs());
-  const net::HttpResult res = net::httpsGet(url.c_str(), nullptr, UINT32_MAX);
+  const net::HttpResult res = net::httpsGet(url.c_str(), nullptr);
   fd::FlightTimes times;
   const fd::TimesResult result = fd::parseFlightTimes(res.status, res.body.c_str(), times);
-  const char* cs = ac->callsign;
-  const unsigned used = fd::timesRequestsUsed(timesQuota);
-  if (result == fd::TimesResult::Found || result == fd::TimesResult::Missing) {
-    timesGate.onSuccess();
-    timesCache.record(cs, epoch, times);
-    const std::string dep = fd::formatFlightTime("Dep", times.departure);
-    const std::string arr = fd::formatFlightTime("Arr", times.arrival);
-    Serial.printf("[times] %s: %s%s%s (%u/%u today UTC)\n", cs,
-                  result == fd::TimesResult::Missing ? "no times" : dep.c_str(),
-                  !dep.empty() && !arr.empty() ? " " : "", arr.c_str(), used,
-                  static_cast<unsigned>(AIRLABS_DAILY_BUDGET));
-  } else {
-    uint32_t backoff = res.retryAfterMs;
-    if (result == fd::TimesResult::MinuteLimit) backoff = std::max<uint32_t>(backoff, 60000);
-    if (result == fd::TimesResult::HourLimit) backoff = std::max<uint32_t>(backoff, 3600000);
-    if (result == fd::TimesResult::MonthLimit) backoff = std::max<uint32_t>(backoff, 86400000);
-    timesGate.onFailure(nowMs(), backoff, res.status >= 400 && res.status < 500);
-    Serial.printf("[times] %s: lookup failed (HTTP %d %s), %s (%u/%u today UTC)\n", cs, res.status, res.error,
-                  result == fd::TimesResult::Error ? "backing off" : "quota response, backing off", used,
-                  static_cast<unsigned>(AIRLABS_DAILY_BUDGET));
+  if (result == fd::TimesResult::Error) {
+    const bool limited = res.status == 429 || res.body.indexOf("_limit_exceeded") >= 0;
+    // Retry-After is already capped at 1 h.
+    const uint32_t wait = limited ? (res.retryAfterMs ? res.retryAfterMs : 3600000) : res.retryAfterMs;
+    timesGate.onFailure(nowMs(), wait, res.status >= 400 && res.status < 500);
+    Serial.printf("[times] %s: lookup failed (HTTP %d %s)%s, backing off (%u/%u today)\n", cs, res.status,
+                  res.error, limited ? ", rate limited" : "", timesCount, kTimesBudget);
+    return;
   }
+  timesGate.onSuccess();
+  timesCache.record(cs, epoch, times);
+  Serial.printf("[times] %s: dep %s arr %s (%u/%u today)\n", cs, times.dep[0] ? times.dep : "--",
+                times.arr[0] ? times.arr : "--", timesCount, kTimesBudget);
 }
 
 fd::ScreenModel currentModel(uint64_t now) {
-  const int64_t epoch = kTimesEnabled ? net::epochNow() : 0;
+  const int64_t epoch = net::epochNow();
   if (const fd::Aircraft* ac = overhead.aircraft()) {
     return fd::buildOverheadModel(*ac, routeCache.find(ac->callsign, now), overheadSource, overheadTime,
-                                  epoch ? timesCache.find(ac->callsign, epoch) : nullptr);
+                                  timesCache.find(ac->callsign, epoch));
   }
   status.wifiConnected = net::wifiConnected();
   status.nowMs = now;
@@ -323,7 +309,7 @@ fd::ScreenModel currentModel(uint64_t now) {
     status.routes[i] = routeCache.find(status.snapshot.items[i].callsign, now);
   }
   status.heroTrail = hero ? trails.find(hero->hex) : nullptr;
-  status.heroTimes = hero && epoch ? timesCache.find(hero->callsign, epoch) : nullptr;
+  status.heroTimes = hero ? timesCache.find(hero->callsign, epoch) : nullptr;
   return fd::buildScreenModel(status);
 }
 
@@ -389,8 +375,6 @@ void loop() {
         if (applyInput()) maybeRedraw();
       }
       updateListedRoutes();
-      if (applyInput()) maybeRedraw();
-      clearExpiredOverhead(nowMs());
       updateFlightTimes();
     }
   }

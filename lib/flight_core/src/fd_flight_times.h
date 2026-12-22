@@ -1,28 +1,21 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 
 namespace fd {
 
-struct FlightTime {
-  char scheduled[6] = "", estimated[6] = "", actual[6] = "";  // airport-local HH:MM
-  int delayMinutes = 0;
-  bool available() const { return scheduled[0] || estimated[0] || actual[0]; }
-};
-
+// Scheduled times from AirLabs' free plan, as "HH:MM" in each airport's local time.
 struct FlightTimes {
-  FlightTime departure, arrival;
-  int64_t arrivalEpoch = 0;  // optional Unix timestamp, used only for cache expiry
+  char dep[6] = "", arr[6] = "";
 };
 
-enum class TimesResult { Found, Missing, Error, MinuteLimit, HourLimit, MonthLimit };
+enum class TimesResult { Found, Missing, Error };
 TimesResult parseFlightTimes(int status, const char* json, FlightTimes& out);
-std::string formatFlightTime(const char* label, const FlightTime& time);
 
+// Lookups (hits and misses) per callsign, kept for 6 h.
 class FlightTimesCache {
  public:
-  bool contains(const char* callsign, int64_t now) const;
+  // nullptr if not looked up recently; a cached miss has empty times.
   const FlightTimes* find(const char* callsign, int64_t now) const;
   void record(const char* callsign, int64_t now, const FlightTimes& times);
 
@@ -32,15 +25,13 @@ class FlightTimesCache {
     int64_t expires = 0;
     FlightTimes times;
   };
-  // Two days' maximum requests: unexpired hits and misses survive a UTC day rollover.
-  Entry entries_[60];
+  Entry entries_[16];
 };
 
 constexpr unsigned kMaxTimesDailyBudget = 30;
-constexpr uint32_t kTimesRequestSpacingS = 120;
-// Returns the next quota record, or zero when no attempt is allowed. Persist it
-// atomically before issuing the request; one record keeps day, pace and count in sync.
-uint64_t reserveTimesRequest(uint64_t previous, int64_t now, unsigned dailyBudget);
-unsigned timesRequestsUsed(uint64_t record);
+// Requests already made today, given the stored UTC day number and count.
+inline unsigned timesUsedToday(uint32_t storedDay, unsigned storedCount, int64_t now) {
+  return storedDay == static_cast<uint32_t>(now / 86400) ? storedCount : 0;
+}
 
 }  // namespace fd

@@ -112,6 +112,7 @@ constexpr HeroStyle kMapHero{u8g2_font_helvB18_tf, u8g2_font_helvR12_tf, u8g2_fo
 constexpr HeroStyle kOverheadHero{u8g2_font_helvB24_tf, u8g2_font_helvR18_tf, u8g2_font_helvB24_tf,
                                   u8g2_font_helvR14_tf, u8g2_font_helvR14_tf, u8g2_font_helvB24_tf,
                                   91, 137, 8, 166, 182, 190, 225, 14, 220, {0, 190, 380, 570}, {0, 0, 0, 0}};
+
 // Hero details between x = left and right.
 void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right) {
   int x = text(left, s.identY, m.heroIdent, s.ident, 220);
@@ -142,7 +143,8 @@ void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right)
     const bool lastInRow = i == 3 || s.rowDy[i + 1] != s.rowDy[i];
     text(cx, s.labelY + metricShift + s.rowDy[i], kLabels[i], u8g2_font_helvR08_tf);
     text(cx, s.valueY + metricShift + s.rowDy[i], *values[i], s.value,
-         (lastInRow ? right : left + s.colDx[i + 1] - 6) - cx);  }
+         (lastInRow ? right : left + s.colDx[i + 1] - 6) - cx);
+  }
 }
 
 void drawList(const fd::ScreenModel& m) {

@@ -61,9 +61,9 @@ void fillHero(ScreenModel& m, const Aircraft& hero, const RouteInfo* route) {
 
 void fillTimes(ScreenModel& m, const FlightTimes* times) {
   if (!times) return;
-  m.heroDep = formatFlightTime("Dep", times->departure);
-  m.heroArr = formatFlightTime("Arr", times->arrival);
-  if (!m.heroDep.empty() || !m.heroArr.empty()) {
+  if (times->dep[0]) m.heroDep = std::string("Dep ") + times->dep;
+  if (times->arr[0]) m.heroArr = std::string("Arr ") + times->arr;
+  if (times->dep[0] || times->arr[0]) {
     if (!m.credit.empty()) m.credit += " | ";
     m.credit += "Times: AirLabs (airport local)";
   }
