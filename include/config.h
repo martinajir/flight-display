@@ -25,6 +25,19 @@
 #define POLL_INTERVAL_S 30  // adsb.fi allows 1 req/s; minimum enforced is 5 s
 #endif
 
+#ifndef OVERHEAD_DISTANCE_KM
+#define OVERHEAD_DISTANCE_KM 2.0
+#endif
+#ifndef OVERHEAD_ALTITUDE_FT
+#define OVERHEAD_ALTITUDE_FT 3000
+#endif
+#ifndef OVERHEAD_MIN_DISPLAY_S
+#define OVERHEAD_MIN_DISPLAY_S 10
+#endif
+#ifndef OVERHEAD_COOLDOWN_S
+#define OVERHEAD_COOLDOWN_S 600
+#endif
+
 #ifndef TZ_INFO
 #define TZ_INFO "UTC0"  // POSIX TZ string, e.g. "GMT0BST,M3.5.0/1,M10.5.0" or "CET-1CEST,M3.5.0,M10.5.0/3"
 #endif

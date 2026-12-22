@@ -109,6 +109,9 @@ constexpr HeroStyle kOverviewHero{u8g2_font_helvB24_tf, u8g2_font_helvR14_tf, u8
 constexpr HeroStyle kMapHero{u8g2_font_helvB18_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
                              u8g2_font_helvR10_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
                              36, 72, 5, 102, 130, 150, 10, 58, {0, 134, 0, 134}, {0, 0, 40, 40}};
+constexpr HeroStyle kOverheadHero{u8g2_font_helvB24_tf, u8g2_font_helvR18_tf, u8g2_font_helvB24_tf,
+                                  u8g2_font_helvR14_tf, u8g2_font_helvR14_tf, u8g2_font_helvB24_tf,
+                                  91, 137, 8, 166, 190, 225, 14, 220, {0, 190, 380, 570}, {0, 0, 0, 0}};
 
 // Hero details between x = left and right.
 void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right) {
@@ -339,6 +342,16 @@ void drawRadar(const fd::ScreenModel& m) {
 
 void drawModel(const fd::ScreenModel& m, bool mapView) {
   epd.fillScreen(GxEPD_WHITE);
+  if (m.kind == fd::ScreenModel::Kind::Overhead) {
+    epd.fillRect(0, 0, kW, 49, GxEPD_BLACK);
+    u8g2.setForegroundColor(GxEPD_WHITE);
+    text(18, 36, "OVERHEAD", u8g2_font_helvB24_tf);
+    textRight(kW - 18, 32, "Press any button to dismiss", u8g2_font_helvR12_tf);
+    u8g2.setForegroundColor(GxEPD_BLACK);
+    drawHero(m, kOverheadHero, 18, kW - 18);
+    drawBannerAndFooter(m, 0);
+    return;
+  }
   const bool flights = m.kind == fd::ScreenModel::Kind::Flights;
   if (mapView) {
 #if SHOW_BASEMAP
@@ -386,7 +399,9 @@ void begin() {
 }
 
 void render(const fd::ScreenModel& m, bool mapView) {
-  const bool full = partialSinceFull >= kFullRefreshEvery;
+  static bool wasOverhead = false;
+  const bool overhead = m.kind == fd::ScreenModel::Kind::Overhead;
+  const bool full = overhead != wasOverhead || partialSinceFull >= kFullRefreshEvery;
   if (full) {
     epd.setFullWindow();
   } else {
@@ -398,6 +413,7 @@ void render(const fd::ScreenModel& m, bool mapView) {
     drawModel(m, mapView);
   } while (epd.nextPage());
   epd.powerOff();
+  wasOverhead = overhead;
   partialSinceFull = full ? 0 : partialSinceFull + 1;
   Serial.printf("[epd] %s refresh in %lu ms\n", full ? "full" : "partial", static_cast<unsigned long>(millis() - t0));
 }

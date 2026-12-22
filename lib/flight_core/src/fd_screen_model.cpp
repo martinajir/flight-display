@@ -30,6 +30,35 @@ int roundedTrack(const Aircraft& ac) {
   return (static_cast<int>(std::lround(ac.trackDeg / 10.0f)) * 10 % 360 + 360) % 360;
 }
 
+void fillHero(ScreenModel& m, const Aircraft& hero, const RouteInfo* route) {
+  m.heroIdent = displayIdent(hero);
+  if (route) {
+    m.heroAirline = route->airline;
+    m.originCode = route->originIata;
+    m.originCity = route->originCity;
+    m.destCode = route->destIata;
+    m.destCity = route->destCity;
+  }
+  std::string aircraft = hero.typeCode;
+  if (hero.registration[0] && hero.registration != m.heroIdent) {
+    if (!aircraft.empty()) aircraft += "  ";
+    aircraft += hero.registration;
+  }
+  m.heroAircraft = aircraft.empty() ? "Unknown aircraft" : aircraft;
+  m.heroAlt = formatAltitude(hero);
+  char buf[24];
+  if (hero.hasGroundSpeed) {
+    std::snprintf(buf, sizeof(buf), "%d kt", static_cast<int>(std::lround(hero.groundSpeedKt)));
+    m.heroSpeed = buf;
+  } else {
+    m.heroSpeed = kUnknown;
+  }
+  m.heroDist = formatDistanceKm(hero.distanceKm);
+  std::snprintf(buf, sizeof(buf), "%s %d\xC2\xB0", compassPoint(hero.bearingDeg),
+                static_cast<int>(std::lround(hero.bearingDeg)) % 360);
+  m.heroDir = buf;
+}
+
 }  // namespace
 
 std::string formatRadiusKm(double km) {
@@ -91,7 +120,7 @@ std::string ScreenModel::contentKey(bool mapView) const {
     add(rows[i].dist);
   }
   if (rowCount > 0) k += static_cast<char>('0' + highlightedRow);
-  if (mapView) {
+  if (mapView && kind != Kind::Overhead) {
     k += 'M';
     k += std::to_string(highlight);
     // Roughly one-pixel resolution on the radar, for the planes and the hero's trail.
@@ -201,39 +230,12 @@ ScreenModel buildScreenModel(const AppStatus& st) {
   m.kind = ScreenModel::Kind::Flights;
   const Aircraft& hero = *heroAircraft(st);
   m.highlight = static_cast<int>(&hero - list.items);
-  m.heroIdent = displayIdent(hero);
-  if (const RouteInfo* route = st.routes[m.highlight]) {
-    m.heroAirline = route->airline;
-    m.originCode = route->originIata;
-    m.originCity = route->originCity;
-    m.destCode = route->destIata;
-    m.destCity = route->destCity;
-    if (route->hasDestPos) {
-      m.hasDestination = true;
-      m.destBearingDeg = static_cast<float>(bearingDeg(hero.lat, hero.lon, route->destLat, route->destLon));
-      m.destDistanceKm = static_cast<float>(distanceKm(hero.lat, hero.lon, route->destLat, route->destLon));
-    }
-  }
-  std::string aircraft = hero.typeCode;
-  if (hero.registration[0] && std::string(hero.registration) != m.heroIdent) {
-    if (!aircraft.empty()) aircraft += "  ";
-    aircraft += hero.registration;
-  }
-  m.heroAircraft = aircraft.empty() ? "Unknown aircraft" : aircraft;
-  m.heroAlt = formatAltitude(hero);
-  if (hero.hasGroundSpeed) {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%d kt", static_cast<int>(std::lround(hero.groundSpeedKt)));
-    m.heroSpeed = buf;
-  } else {
-    m.heroSpeed = kUnknown;
-  }
-  m.heroDist = formatDistanceKm(hero.distanceKm);
-  {
-    char buf[24];
-    std::snprintf(buf, sizeof(buf), "%s %d\xC2\xB0", compassPoint(hero.bearingDeg),
-                  static_cast<int>(std::lround(hero.bearingDeg)) % 360);
-    m.heroDir = buf;
+  const RouteInfo* heroRoute = st.routes[m.highlight];
+  fillHero(m, hero, heroRoute);
+  if (heroRoute && heroRoute->hasDestPos) {
+    m.hasDestination = true;
+    m.destBearingDeg = static_cast<float>(bearingDeg(hero.lat, hero.lon, heroRoute->destLat, heroRoute->destLon));
+    m.destDistanceKm = static_cast<float>(distanceKm(hero.lat, hero.lon, heroRoute->destLat, heroRoute->destLon));
   }
 
   char header[48];
@@ -271,6 +273,19 @@ ScreenModel buildScreenModel(const AppStatus& st) {
     m.trailCount = st.heroTrail->count;
     for (int i = 0; i < m.trailCount; ++i) m.trail[i] = st.heroTrail->points[i];
   }
+  return m;
+}
+
+ScreenModel buildOverheadModel(const Aircraft& ac, const RouteInfo* route, DataSource source,
+                              const char* snapshotTime) {
+  ScreenModel m;
+  m.kind = ScreenModel::Kind::Overhead;
+  fillHero(m, ac, route);
+  m.blips[0].trackDeg = roundedTrack(ac);
+  m.blipCount = 1;
+  m.credit = creditFor(source);
+  if (route) m.credit += " | Routes: adsbdb.com";
+  if (snapshotTime[0]) m.updated = std::string("Updated ") + snapshotTime;
   return m;
 }
 
