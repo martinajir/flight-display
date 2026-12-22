@@ -36,6 +36,28 @@ class BasemapTest(unittest.TestCase):
         lines, _ = basemap.build_map([way(0), way(0.03)], 51.5, 0, 15)
         self.assertEqual(len(lines), 1)
 
+    def test_fetch_retries_only_while_overpass_is_busy(self):
+        import io
+        import urllib.error
+        from unittest import mock
+
+        def busy():
+            return urllib.error.HTTPError(basemap.OVERPASS_URL, 502, "busy", {}, io.BytesIO())
+
+        ok = mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b'{"elements": []}'
+        waits = []
+        with mock.patch("urllib.request.urlopen", side_effect=[busy(), busy(), ok]):
+            self.assertEqual(basemap.fetch("q", waits=(1, 2, 4), sleep=waits.append), b'{"elements": []}')
+        self.assertEqual(waits, [1, 2])
+        with mock.patch("urllib.request.urlopen", side_effect=[busy(), busy()]):
+            with self.assertRaises(urllib.error.HTTPError):
+                basemap.fetch("q", waits=(1,), sleep=lambda s: None)
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")) as urlopen:
+            with self.assertRaises(urllib.error.URLError):
+                basemap.fetch("q", waits=(1, 2), sleep=lambda s: None)
+        self.assertEqual(urlopen.call_count, 1)
+
     def test_reads_location_with_config_radius_fallback(self):
         with tempfile.TemporaryDirectory() as root:
             os.mkdir(os.path.join(root, "include"))

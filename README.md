@@ -158,9 +158,12 @@ to under a pixel, and writes the result to `.pio/basemap/include/basemap_data.h`
 in `.pio/basemap` by location, so later builds do not fetch again; changing the location or
 radius fetches once more. Neither is committed, since they reveal your location.
 
-If the fetch fails (offline, or Overpass busy: `HTTP Error 502`), the build still succeeds
-with an empty map and the log shows `basemap: WARNING: ...`; the next build tries again.
-Delete `.pio/basemap` to force a fresh download.
+While Overpass is busy (HTTP 429/502/503/504) the script waits and retries, for up to about
+four minutes. If the fetch still fails, the build succeeds anyway and shows a boxed
+`basemap: WARNING` plus a compiler `#warning`. It then uses the newest earlier download for the
+same location and radius, if there is one; otherwise the firmware has no map. Nothing from
+a failed fetch is cached, so the next build fetches again. Server load is shown at
+<https://overpass-api.de/api/status>. Delete `.pio/basemap` to force a fresh download.
 
 If the upload can't connect: hold **BOOT**, tap **RESET**, release **BOOT**, then upload
 again. Press **RESET** after flashing.
