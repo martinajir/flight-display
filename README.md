@@ -132,8 +132,8 @@ slot; if no route is known, the card still shows the aircraft details.
 The card follows that aircraft until a poll no longer confirms it is nearby (or the
 last qualifying data goes stale), and stays up for at least 10 seconds unless dismissed.
 Press MENU, EXIT or the knob, or turn the knob, to dismiss it without changing views.
-Manual dismissal highlights the alert aircraft if still listed; automatic dismissal
-keeps the previous selection. That ICAO hex cannot trigger again for 10 minutes after
+Manual dismissal highlights the alert aircraft if still listed, unless you had selected a
+plane with the knob or MENU; automatic dismissal keeps the previous selection. That ICAO hex cannot trigger again for 10 minutes after
 dismissal. Entering and leaving the card use full refreshes. Polling still runs every
 30 seconds, so fast passes between polls may not be seen.
 

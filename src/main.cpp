@@ -112,10 +112,8 @@ bool applyInput() {
   const bool hasInput = steps != 0 || clicks != 0 || nearest || back;
   if (hasInput && overhead.aircraft()) {
     const int highlight = overhead.dismiss(status.snapshot, nowMs());
-    if (highlight >= 0) {
-      status.highlighted = highlight;
-      status.userSelected = false;
-    }
+    // A user selection stays until its plane leaves; only the automatic highlight follows the alert.
+    if (highlight >= 0 && !status.userSelected) status.highlighted = highlight;
     Serial.printf("[ui] overhead dismissed -> %s view (highlight: %s)\n",
                   mapView ? "map" : "overview", highlightLabel());
     return true;
