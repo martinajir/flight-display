@@ -132,9 +132,9 @@ looked up for the list, highlight or overhead card are counted.
 
 Stats are collected from the same ADS-B polls and cached adsbdb routes on all screens and
 make no extra requests. Counting starts once the clock is set and resets at local midnight
-using `TZ_INFO`, or on reboot. Storage is capped at 4,096 distinct hex IDs, 128 airlines,
-256 types and 256 destinations. If a table fills and an entry cannot be counted, the screen
-marks the rankings as limited and, if the hex table overflowed, shows `4096+`.
+using `TZ_INFO`, or on reboot. The tables live in PSRAM and are capped at 2,048 distinct hex
+IDs, 64 airlines, 128 types and 128 destinations. If a table fills and an entry cannot be
+counted, the screen marks the rankings as limited and, if the hex table overflowed, shows `2048+`.
 
 ### Overhead alert
 

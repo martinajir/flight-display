@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <iterator>
+#include <new>
 #include <string>
 
 #include "config.h"
@@ -44,7 +45,7 @@ unsigned timesCount = 0;
 // adsbdb: at most one lookup per 2 s, backoff from 2 min (or Retry-After) on failures.
 fd::SourceGate routeGate(2000, 120000, 1800000);
 fd::AppStatus status;
-fd::DailyStats daily;
+fd::DailyStats* daily = nullptr;  // allocated in PSRAM by setup()
 fd::TrailStore trails;  // built from each successful poll; no extra requests
 fd::OverheadAlert overhead(OVERHEAD_DISTANCE_KM, OVERHEAD_ALTITUDE_FT, OVERHEAD_MIN_DISPLAY_S * 1000UL,
                            OVERHEAD_COOLDOWN_S * 1000UL);
@@ -159,8 +160,8 @@ bool fetchAircraft(fd::DataSource src) {
   const net::HttpResult res =
       net::httpsGet(isFi ? adsbFiUrl : adsbLolUrl, isFi ? nullptr : ADSBLOL_API_KEY);
   if (res.status == 200) {
-    daily.setDate(net::localDate());
-    stats = fd::parseAdsbResponse(res.body, filterOpts, list, &daily);
+    daily->setDate(net::localDate());
+    stats = fd::parseAdsbResponse(res.body, filterOpts, list, daily);
   }
 
   fd::FetchOutcome outcome = fd::classifyHttpStatus(res.status);
@@ -320,7 +321,7 @@ void recordDailyRoutes() {
   const uint64_t now = nowMs();
   for (int i = 0; i < status.snapshot.count; ++i) {
     const fd::Aircraft& ac = status.snapshot.items[i];
-    if (const fd::RouteInfo* route = routeCache.find(ac.callsign, now)) daily.observeRoute(ac, *route);
+    if (const fd::RouteInfo* route = routeCache.find(ac.callsign, now)) daily->observeRoute(ac, *route);
   }
 }
 
@@ -344,12 +345,12 @@ fd::ScreenModel currentModel(uint64_t now) {
 void maybeRedraw() {
   const uint64_t now = nowMs();
   clearExpiredOverhead(now);
-  daily.setDate(net::localDate());
+  daily->setDate(net::localDate());
   const bool due = lastDrawMs == 0 || now - lastDrawMs >= kMinRedrawMs;
   if (view == View::Stats && !overhead.aircraft()) {
-    std::string key = "stats:" + std::to_string(daily.revision());
+    std::string key = "stats:" + std::to_string(daily->revision());
     if (!due && key == lastDrawnKey) return;
-    display::renderDailyStats(daily.summary());
+    display::renderDailyStats(daily->summary());
     lastDrawnKey = std::move(key);
     lastDrawMs = now;
     return;
@@ -390,6 +391,10 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(ROTARY_CLICK), onClickEdge, CHANGE);
   attachInterrupt(digitalPinToInterrupt(BTN_MENU), onMenuEdge, CHANGE);
   attachInterrupt(digitalPinToInterrupt(BTN_EXIT), onExitEdge, CHANGE);
+
+  void* dailyMem = ps_malloc(sizeof(fd::DailyStats));
+  if (!dailyMem) Serial.println("[boot] PSRAM allocation failed; daily stats use internal RAM");
+  daily = dailyMem ? new (dailyMem) fd::DailyStats : new fd::DailyStats;
 
   display::begin();
   beginTimes();

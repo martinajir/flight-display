@@ -26,7 +26,7 @@ struct DailySummary {
 // Today's counts; each aircraft (by hex) is counted at most once per table.
 class DailyStats {
  public:
-  static constexpr unsigned kMaxUnique = 4096;
+  static constexpr unsigned kMaxUnique = 2048;
 
   void setDate(int localDate);
   void observe(const Aircraft& ac);
@@ -46,9 +46,9 @@ class DailyStats {
   Seen* find(const char* hex, bool insert);
 
   Seen seen_[kMaxUnique];
-  DailyRank airlines_[128];
-  DailyRank types_[256];
-  DailyRank destinations_[256];
+  DailyRank airlines_[64];
+  DailyRank types_[128];
+  DailyRank destinations_[128];
   DailySummary day_;
   uint32_t revision_ = 0;
 };
