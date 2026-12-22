@@ -1,12 +1,14 @@
 # flight-display
 
-Shows the aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-paper**
-(792×272, black/white). The highlighted aircraft gets a detailed panel (callsign, airline and
-route if known, type/registration, altitude, speed, distance and direction), with a small
-plane icon pointing along its track. Up to six aircraft are listed beside it, nearest
-first, each showing its route (e.g. `LHR → NCE`) once known. Turn the knob to move through
-the list and click it to switch between the list and the **radar map**. Press **EXIT** to
-cycle through the **overview**, **radar map** and **daily stats**. The top **MENU** button selects the nearest aircraft without changing screens.
+Shows aircraft flying near you on an **Elecrow CrowPanel ESP32-S3 5.79" e-paper display**
+(792×272, black/white). For the highlighted aircraft, the detail panel shows the callsign,
+airline and route if known, type, registration, altitude, speed, distance and direction.
+A small plane icon points along its track. The list beside the panel shows up to six
+aircraft, nearest first, with their routes when known.
+
+Turn the knob to move through the list, and click it to switch between the list and the
+radar map. Press **EXIT** to cycle through the overview, radar map and daily stats. The
+top **MENU** button selects the nearest aircraft without changing screens.
 
 ## Hardware
 
@@ -24,7 +26,7 @@ EPD power enable GPIO7 (driven HIGH at boot), CS 45, DC 46, RST 47, BUSY 48, SCK
 
 | Source | Used for | Limits respected by the firmware |
 |---|---|---|
-| [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. 4xx/429 responses back off and obey `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
+| [adsb.fi](https://adsb.fi) open data (`/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`) | Primary aircraft positions | Public limit 1 req/s; we poll every 30 s. On 4xx/429, the firmware backs off and obeys `Retry-After`. Personal, non-commercial use only; adsb.fi must be credited. |
 | [adsb.lol](https://adsb.lol) (`/v2/point/{lat}/{lon}/{nm}`) | Fallback only while adsb.fi is failing | Keyless quota is 500 requests/day/IP. The firmware spaces fallback calls by at least 86400 s ÷ `ADSBLOL_DAILY_BUDGET` (default 400 → one call every 216 s or more). Data is ODbL. |
 | [adsbdb.com](https://www.adsbdb.com) (`/v0/callsign/{callsign}`) | Route and airline for the overhead card, overview list and daily stats (alert first, then highlight) | At most one new lookup after each poll, so a full list fills in over a few polls. Hits are cached for 12 h and "unknown callsign" misses for 6 h (misses are not retried). Failures back off from 2 min (or `Retry-After`). Route data is crowd-sourced and may be wrong. |
 | [AirLabs](https://airlabs.co/docs/flight) (`/api/v9/flight?flight_iata=...`) | Optional departure and arrival times for a plane you select with the knob or MENU | Personal use, API key required. At most 30 requests per UTC day per device and at least 2 minutes between requests. |
@@ -37,36 +39,46 @@ The APIs take a whole number of nautical miles, so the firmware queries
 
 ## What it does
 
-- Polls every 30 s. Drops aircraft that are on the ground, have no or an invalid position,
-  or whose position is more than 60 s old. Keeps the ones within the exact radius and sorts
-  them by great-circle distance.
-- Redraws only when the content changes, plus at least every 5 minutes. Uses GxEPD2 partial
+- Polls every 30 s. Keeps airborne aircraft within the exact radius that report a valid
+  position no more than 60 s old, and sorts them by great-circle distance.
+- Redraws when the content changes and at least every 5 minutes. Uses GxEPD2 partial
   refresh, with a full refresh on the first draw and every 20 updates to clear ghosting.
-- **Clear skies** (a valid response with no aircraft) is shown differently from a failure.
-  If no fresh data arrives for 2 minutes, the last good snapshot stays on screen with a
-  black **STALE** banner showing when it was fetched and why it's stale (for example
-  `adsb.fi: HTTP 503` or `Wi-Fi down`).
+- A valid response with no aircraft shows **Clear skies**. If no fresh data arrives for
+  2 minutes, the last good snapshot stays on screen. A black **STALE** banner shows when
+  it was fetched and why it's stale (for example `adsb.fi: HTTP 503` or `Wi-Fi down`).
 - Wi-Fi reconnects automatically, with backoff. The first retry after a failed connect
   comes after 10 s. The clock syncs over NTP for the `Updated HH:MM` footer, the STALE
   banner, daily stats rollover and the optional AirLabs request budget.
-- HTTPS traffic is encrypted, but **server certificates are not verified**
-  (`WiFiClientSecure::setInsecure()`). This is a deliberate trade-off for simplicity:
-  anyone who can intercept the board's traffic, such as a hostile network or router,
-  could impersonate the APIs and show fake flights. If you set `ADSBLOL_API_KEY`, the key
-  is sent to adsb.lol without checking the server's identity, so it could be captured
-  that way. The same applies to `AIRLABS_API_KEY` when contacting AirLabs.
+- The board encrypts HTTPS traffic but, for simplicity, **doesn't verify server certificates**
+  (`WiFiClientSecure::setInsecure()`). Someone who intercepts the board's traffic, such as
+  through a hostile network or router, could impersonate an API and show fake flights.
+  If you configure `ADSBLOL_API_KEY` for adsb.lol or `AIRLABS_API_KEY` for AirLabs, someone
+  who impersonates the server could capture the key too.
 
 ### Optional departure and arrival times
 
-Set `#define AIRLABS_API_KEY "your-key"` ([free key](https://airlabs.co/account)) in the gitignored `include/secrets.h` and reflash; leave it unset to disable. After you pick a plane with the knob or MENU, the hero panels show its scheduled `Dep`/`Arr` times in each **airport's local time**, looked up by the IATA flight number from adsbdb (e.g. `BA905` for `BAW905U`); planes without one are skipped without spending a call. The default nearest highlight and the overhead card never trigger a lookup or show times; a selection lasts until that plane leaves.
-Results and misses are cached for 6 h, lookups are at least 2 minutes apart, and errors or rate limits back off (1 h on 429).
-`AIRLABS_DAILY_BUDGET` (default and maximum 30 per UTC day, at most 930 in a month, under the free 1,000) is stored in flash so restarts can't reset it; unused calls don't carry over. Serial `[times]` lines show each result and the day's count.
+Set `#define AIRLABS_API_KEY "your-key"` ([free key](https://airlabs.co/account)) in the
+gitignored `include/secrets.h` and reflash. Leave it unset to disable the lookup.
+After you pick a plane with the knob or MENU, the firmware looks it up by the IATA flight
+number (`flight_iata`) from its adsbdb route, such as `BA905` for `BAW905U`. The hero
+panels then show its scheduled `Dep`/`Arr` times in each airport's local time. Until
+adsbdb knows the route and its IATA flight number, the firmware skips the lookup without
+spending a call. The default nearest highlight and the overhead card never trigger a
+lookup or show times. A selection lasts until that plane leaves.
+
+The firmware caches results and misses for 6 h, waits at least 2 minutes between lookups,
+and backs off on errors or rate limits (1 h on 429). `AIRLABS_DAILY_BUDGET` defaults to
+30 requests per UTC day, which is also the maximum. That's at most 930 in a month, below
+the free limit of 1,000. The firmware tracks usage in flash so restarts can't reset the
+budget. Unused calls don't carry over. Serial `[times]` lines show each result and the
+day's count.
 
 ### Overview list
 
-Each row shows the route as IATA codes with a small arrow (`LHR → NCE`), then the type,
-altitude and distance. Until a route is known, or if adsbdb doesn't know the callsign, the
-row shows the callsign instead (or the registration or ICAO hex if there is no callsign).
+Each row shows the route as IATA codes with a small arrow (`<origin> → <destination>`),
+then the type, altitude and distance. The row shows the callsign until the firmware
+finds a route, or if adsbdb can't match the callsign. Without a callsign, it shows the
+registration or ICAO hex.
 The highlighted row is inverted.
 
 ### Radar map
@@ -76,9 +88,10 @@ inverts the selected row and scrolls the six visible rows as needed. Selection w
 ends of the list and follows the aircraft by its ICAO hex across polls. If it disappears,
 the nearest aircraft takes its place.
 
-Click the knob (GPIO5) to switch between the overview and the radar; from daily stats it
-returns to the overview, and it never opens daily stats. Press **EXIT** (the bottom button,
-GPIO1) to cycle overview → radar → daily stats → overview. Both keep the highlight. **MENU** (the top
+Clicking the knob (GPIO5) only switches between the overview and the radar; it never opens
+daily stats, and a click there goes back to the overview. Press **EXIT** (the bottom
+button, GPIO1) to cycle overview → radar → daily stats → overview. Both controls keep the
+highlight. **MENU** (the top
 button, GPIO2) selects the nearest aircraft without changing screens. On daily stats,
 turning the knob does nothing and **MENU** resets the selection for the next aircraft view. The display
 starts on the overview after a reset. Input caught during a fetch is applied before the next
@@ -93,8 +106,8 @@ redraw. Refreshes are partial except for the periodic full refresh and overhead 
   distance and direction are in a compact panel on the right, with the four values in a
   2x2 grid.
 - When its route is known, a dashed line runs from it towards its destination airport,
-  ending in an arrowhead and the airport code (e.g. `NCE`). An airport within the radius
-  is marked at its position; a farther one where that line meets the outer ring. The
+  ending in an arrowhead and the airport code. The radar marks an airport inside the
+  radius at its position, or a farther one where the line meets the outer ring. The
   airport's position comes from the same adsbdb lookup; no extra requests.
 - Its flight path is drawn under the planes as dots joined by a dotted line: one dot per
   poll in which it moved, up to the last 12 (about 6 minutes at 30 s polls). The path is
@@ -102,41 +115,42 @@ redraw. Refreshes are partial except for the periodic full refresh and overhead 
   covers the time the aircraft has been within the radius. Paths of aircraft not seen for
   5 minutes are dropped.
 - The STALE banner and footer span only the panel, leaving the radar the full height.
-- While the map is showing it redraws whenever an aircraft moves by about a pixel, so with
-  traffic about once per poll (30 s). The overview also redraws when the highlighted row
+- The radar redraws whenever an aircraft moves by about a pixel, roughly once per poll
+  (30 s) when there's traffic. The overview also redraws when the highlighted row
   or selected plane's heading changes, independently of radar positions.
-- Beneath the radar is a basemap of your area. It fills a 500 px wide area with the radar
-  centred in it, at the radar's scale, so it also shows the land east and west of the outer
-  ring (aircraft are still only fetched within the radius). It shows coastline, major rivers and large water
-  areas (wide river banks, lakes, reservoirs) as solid lines, motorways dotted, and airports as small
-  diamonds with their IATA code. Airfields with only an ICAO code are shown only where there
-  is no IATA airport in range. Major rivers are named rivers at least one radar radius long
-  within the map area. Trunk roads are left out because they cluttered the radar at 30 km.
-  Airport labels are omitted if they would not fit inside the map area.
-- The basemap is generated at build time for your `HOME_LAT`, `HOME_LON` and `RADIUS_KM`
-  (see "Build-time basemap"); the board makes no map requests. Set `SHOW_BASEMAP` to `0`
-  in `include/secrets.h` to hide it and skip the fetch.
+- The basemap sits behind the radar, centred on it at the same scale. The map is 500 px
+  wide, so it shows land east and west of the outer ring. The board still fetches aircraft
+  only within the radius. Solid lines mark coastline, major rivers and large water areas
+  (wide river banks, lakes, reservoirs). Dotted lines mark motorways. Airports appear as
+  small diamonds, with IATA codes where the labels fit inside the map. ICAO-only airfields
+  appear only when no IATA airport is in range. Major rivers are named rivers at least one
+  radar radius long within the map area. Trunk roads are left out because they cluttered
+  the radar at 30 km.
+- The build generates the basemap for your `HOME_LAT`, `HOME_LON` and `RADIUS_KM`
+  (see "Build-time basemap"). The board makes no map requests. Set `SHOW_BASEMAP` to `0`
+  in `include/secrets.h` to hide the map and skip the fetch.
 - Basemap data &copy; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
   available under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), fetched via
   the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API). The bottom-left
-    corner of the map shows "© OpenStreetMap contributors" when the map is drawn.
+  corner of the map shows "© OpenStreetMap contributors" when the map is drawn.
 
 ### Daily stats
 
-Shows the number of unique airborne aircraft seen within the configured radius, by hex ID,
-in the header, and the top five airlines, ICAO aircraft types, origin airports and
-destination airports, each ranked by unique aircraft. Airlines are counted by callsign
-prefix and shown by their adsbdb name (e.g. `British Airways`) once a route is known,
-otherwise by the prefix. Origins and destinations are IATA codes (ICAO if there is none)
-from adsbdb routes, so only aircraft whose route was looked up for the list, highlight or
-overhead card are counted.
+The header shows the number of unique airborne aircraft seen within the configured radius,
+by hex ID. The screen ranks the top five airlines, ICAO aircraft types, origin airports
+and destination airports by unique aircraft. The board counts airlines by callsign prefix
+and shows the adsbdb name (e.g. `British Airways`) once it knows a route, or the prefix
+until then. Origins and destinations are IATA codes (ICAO if there is none) from adsbdb
+routes, so the screen counts only aircraft whose route was looked up for the list,
+highlight or overhead card.
 
-Stats are collected from the same ADS-B polls and cached adsbdb routes on all screens and
-make no extra requests. Counting starts once the clock is set and resets at local midnight
-using `TZ_INFO`, or on reboot. The tables live in PSRAM and are capped at 2,048 distinct hex
-IDs, 64 airlines, 128 types, 128 origins and 128 destinations. If a table fills and an entry
-cannot be counted, a `*` follows the unique count (e.g. `412* unique aircraft`) to show the
-rankings are incomplete. If the hex table itself is full, the count shows `2048+*`.
+The board collects stats from the same ADS-B polls and cached adsbdb routes on all
+screens, with no extra requests. Counting starts once the clock is set and resets at local
+midnight using `TZ_INFO`, or on reboot. The tables live in PSRAM and are capped at 2,048
+distinct hex IDs, 64 airlines, 128 types, 128 origins and 128 destinations. If a table
+fills and an entry cannot be counted, a `*` after the unique count (e.g.
+`412* unique aircraft`) marks the rankings as incomplete. If the hex table itself is full,
+the count shows `2048+*`.
 
 ### Overhead alert
 
@@ -200,10 +214,11 @@ a 30 km radius over a large city. The script then clips the data to the map area
 carriageways and river banks, simplifies the lines to under a pixel, and writes the result to
 `.pio/basemap/include/basemap_data.h` (about 15 KB of flash for a large city at 30 km).
 
-Downloads are kept in one per-user folder, `%USERPROFILE%\.cache\flight-display\basemap`
-(`~/.cache/flight-display/basemap` elsewhere; set `BASEMAP_CACHE_DIR` to move it), shared by
-every clone and worktree. They never expire, and only a new location or radius downloads
-again. Nothing is committed, since it reveals your location.
+Every clone and worktree shares a per-user download cache at
+`%USERPROFILE%\.cache\flight-display\basemap` (`~/.cache/flight-display/basemap` elsewhere;
+set `BASEMAP_CACHE_DIR` to move it). Downloads never expire. Unless you request a refresh,
+the script downloads again only for a new location or radius. The map data stays out of
+Git because it reveals your location.
 
 | Environment variable | Effect |
 |---|---|
@@ -217,12 +232,12 @@ For example, a verification build that never calls the API:
 $env:BASEMAP_OFFLINE = "1"; pio run -e crowpanel
 ```
 
-While Overpass is busy (HTTP 429/502/503/504) the script retries twice, after 20 s and 60 s.
-If the fetch still fails, the build succeeds anyway with no map, and shows a boxed
+If Overpass is busy (HTTP 429/502/503/504), the script retries twice, after 20 s and 60 s.
+If the fetch still fails, the build succeeds without a map and prints a boxed
 `basemap: WARNING` plus a compiler `#warning`. Builds in the next hour do not try again
-unless `BASEMAP_REFRESH=1` is set. Server load is shown at <https://overpass-api.de/api/status>.
+unless `BASEMAP_REFRESH=1` is set. Check the server load at <https://overpass-api.de/api/status>.
 
-If the upload can't connect: hold **BOOT**, tap **RESET**, release **BOOT**, then upload
+If the upload can't connect, hold **BOOT**, tap **RESET**, release **BOOT**, then upload
 again. Press **RESET** after flashing.
 
 ## What you should see
@@ -234,13 +249,12 @@ again. Press **RESET** after flashing.
    **Looking for aircraft**.
 3. `[wifi] connected, IP ...`, then every 30 s a line like
    `[fetch] adsb.fi: 23 raw, 4 in 15.0 km (ground 2, no-pos 1, stale 0, outside 16)`
-   followed by the nearest aircraft, and `[route] BAW123: British Airways LHR -> NCE`
+   followed by the nearest aircraft, and `[route] <callsign>: <airline> <origin> -> <destination>`
    (or `unknown`).
 4. The panel shows the highlighted aircraft on the left and the list on the right. Over
-   the next few polls the rows switch from callsigns to routes such as `LHR → NCE`, one per
-   poll (each with a `[route] ...` log line). The
-   footer shows `Data: adsb.fi | Routes: adsbdb.com` and `Updated HH:MM`. With nothing
-   nearby it shows **Clear skies**.
+   the next few polls, the rows switch from callsigns to routes, one per poll, each with a
+   `[route] ...` log line. The footer shows `Data: adsb.fi | Routes: adsbdb.com` and
+   `Updated HH:MM`. With nothing nearby it shows **Clear skies**.
 5. Turn the knob to select a different row (`[ui] knob down -> highlight ...` or
    `[ui] knob up -> highlight ...`). Click to see `[ui] knob click -> map view (highlight: ...)`
    and confirm that the same aircraft is circled. After a few polls a dotted path trails
@@ -259,17 +273,18 @@ again. Press **RESET** after flashing.
    let it clear on its own: `[alert] overhead cleared -> <map|overview> view (no longer confirmed)`.
    Both dismissals should do a full refresh, and the same hex should not re-alert within 10 minutes.
 
-**Troubleshooting**
+### Troubleshooting
+
 - If the image is upside down, set `#define DISPLAY_ROTATION 2` in `include/secrets.h`.
-- Panel stays blank but the serial log runs: the display isn't responding. Check the board revision against `include/pins.h` (GPIO7 must power the panel).
-- `[fetch] adsb.fi failed (adsb.fi: connect failed)` on every poll: DNS or TCP can't
-  reach the server, so check internet access.
-- `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): the TLS
+- If the panel stays blank while the serial log runs, the display isn't responding.
+  Check the board revision against `include/pins.h` (GPIO7 must power the panel).
+- If every poll logs `[fetch] adsb.fi failed (adsb.fi: connect failed)`, check internet
+  access. The board can't resolve the server's name or reach it over TCP.
+- `... TLS error -0x....` (the log also shows `[tls] ... mbedtls error -0x....`): The TLS
   handshake failed. This is often a captive portal or a network that blocks the site.
-- Pressing MENU or EXIT does nothing: check whether the log shows `[ui] menu ...` or
-  `[ui] exit ...`. Each press
-  should log exactly one line. If one press switches twice, or quick presses are missed,
-  adjust `kDebounceMs` (40 ms) in `src/main.cpp`.
+- Pressing MENU or EXIT does nothing: Look for `[ui] menu ...` or `[ui] exit ...` in the
+  log. Each press should log exactly one line. If one press switches twice or the board
+  misses quick presses, adjust `kDebounceMs` (40 ms) in `src/main.cpp`.
 - The flight path only grows while the circled aircraft keeps reporting new positions;
   a hovering or slow aircraft may show just a dot or two.
 - Some ghosting of the previous view after switching is normal with partial refresh; the
