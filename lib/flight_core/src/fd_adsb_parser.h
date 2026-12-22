@@ -6,6 +6,8 @@
 
 namespace fd {
 
+class DailyStats;
+
 struct ParseStats {
   // True for a well-formed readsb response (the aircraft list may legitimately be empty);
   // false for malformed/truncated JSON or a body without an "ac" array.
@@ -23,8 +25,9 @@ struct ParseStats {
 void buildAdsbFilter(JsonDocument& filter);
 
 // Validates, filters (airborne, fresh valid position, within exact radius) and sorts
-// nearest-first into out. Returns statistics for logging.
-ParseStats extractNearby(JsonVariantConst root, const FilterOptions& opts, NearbyList& out);
+// nearest-first into out. Daily stats, if supplied, also see aircraft beyond the list limit.
+ParseStats extractNearby(JsonVariantConst root, const FilterOptions& opts, NearbyList& out,
+                         DailyStats* daily = nullptr);
 
 // Normalises a raw readsb "flight" value: trims spaces, upper-cases.
 // Returns false (and empty dest) if the result is not a plausible callsign [A-Z0-9]{2,8}.
@@ -32,7 +35,7 @@ bool normaliseCallsign(const char* raw, char* dest, int destSize);
 
 // Parses a JSON body (const char*, std::string, Arduino Stream, ...) and extracts.
 template <typename TInput>
-ParseStats parseAdsbResponse(TInput&& input, const FilterOptions& opts, NearbyList& out) {
+ParseStats parseAdsbResponse(TInput&& input, const FilterOptions& opts, NearbyList& out, DailyStats* daily = nullptr) {
   JsonDocument filter;
   buildAdsbFilter(filter);
   JsonDocument doc;
@@ -42,7 +45,7 @@ ParseStats parseAdsbResponse(TInput&& input, const FilterOptions& opts, NearbyLi
     out.clear();
     return ParseStats();
   }
-  return extractNearby(doc.as<JsonVariantConst>(), opts, out);
+  return extractNearby(doc.as<JsonVariantConst>(), opts, out, daily);
 }
 
 }  // namespace fd

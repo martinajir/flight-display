@@ -14,6 +14,7 @@ bool timeValid();
 int64_t epochNow();  // Unix seconds, 0 if unknown
 // Local "HH:MM", or "" if time is not valid yet.
 void localHHMM(char out[6]);
+int localDate();  // Local YYYYMMDD, 0 before the clock is set.
 
 struct HttpResult {
   int status = 0;            // HTTP status, or <= 0 for a transport error

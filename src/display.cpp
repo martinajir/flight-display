@@ -27,6 +27,7 @@ U8G2_FOR_ADAFRUIT_GFX u8g2;
 
 constexpr int kFullRefreshEvery = 20;      // partial refreshes between de-ghosting full refreshes
 int partialSinceFull = kFullRefreshEvery;  // forces a full refresh first
+bool wasOverhead = false;
 
 constexpr int kW = Panel::WIDTH;   // 792
 constexpr int kH = Panel::HEIGHT;  // 272
@@ -359,7 +360,11 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   if (mapView) {
 #if SHOW_BASEMAP
     if (drawBasemap()) {
-      text(kMapPanelX + 14, kBannerTop - 6, "\xc2\xa9 OpenStreetMap contributors", u8g2_font_helvR08_tf);
+      // Bottom-left of the map, outside the radar rings; white backing keeps it readable over map lines.
+      const char* credit = "\xc2\xa9 OpenStreetMap contributors";
+      u8g2.setFont(u8g2_font_helvR08_tf);
+      epd.fillRect(0, kH - 14, textWidth(credit) + 8, 14, GxEPD_WHITE);
+      text(4, kH - 4, credit, u8g2_font_helvR08_tf);
     }
 #endif
     drawRadar(m);
@@ -384,6 +389,61 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   drawBannerAndFooter(m, 0);
 }
 
+void drawDailyStats(const fd::DailySummary& stats) {
+  epd.fillScreen(GxEPD_WHITE);
+  const int titleEnd = text(16, 34, "Daily stats", u8g2_font_helvB24_tf);
+  if (stats.date) {
+    char date[20];
+    snprintf(date, sizeof(date), "%04d-%02d-%02d", stats.date / 10000, stats.date / 100 % 100, stats.date % 100);
+    textRight(kW - 16, 32, date, u8g2_font_helvR14_tf);
+    // "+": the hex table is full; "*": some aircraft could not be counted in a ranking.
+    text(titleEnd + 28, 32, std::to_string(stats.unique) + (stats.uniqueLimited ? "+" : "") +
+         (stats.ranksLimited ? "*" : "") + " unique aircraft", u8g2_font_helvB14_tf);
+  }
+  epd.drawFastHLine(16, 46, kW - 32, GxEPD_BLACK);
+  epd.drawFastHLine(16, kFooterLine, kW - 32, GxEPD_BLACK);
+  text(16, 263, "Sources: adsb.fi / adsb.lol (ODbL)", u8g2_font_helvR10_tf);
+  textRight(kW - 16, 263, "EXIT or knob: overview", u8g2_font_helvR10_tf);
+  if (!stats.date) {
+    textCentered(137, "Waiting for local time", u8g2_font_helvB18_tf);
+    return;
+  }
+
+  // Each ranking: label, then up to five names (or codes) with counts right-aligned at x + w.
+  const auto drawRank = [](int x, int w, const char* label, const fd::DailyRank* entries) {
+    text(x, 76, label, u8g2_font_helvB12_tf, w);
+    if (!entries[0].count) text(x, 102, "--", u8g2_font_helvR14_tf);
+    for (int i = 0; i < fd::kDailyRankSize && entries[i].count; ++i) {
+      const int y = 102 + i * 28;
+      text(x, y, entries[i].name[0] ? entries[i].name : entries[i].code, u8g2_font_helvB14_tf, w - 46);
+      textRight(x + w, y, std::to_string(entries[i].count), u8g2_font_helvR14_tf);
+    }
+  };
+  drawRank(16, 236, "TOP AIRLINES", stats.airlines);
+  drawRank(280, 132, "TOP TYPES", stats.types);
+  drawRank(444, 136, "TOP ORIGINS", stats.origins);
+  drawRank(612, 164, "TOP DESTINATIONS", stats.destinations);
+}
+
+template <typename Draw>
+void refresh(bool overhead, const Draw& draw) {
+  const bool full = overhead != wasOverhead || partialSinceFull >= kFullRefreshEvery;
+  if (full) {
+    epd.setFullWindow();
+  } else {
+    epd.setPartialWindow(0, 0, epd.width(), epd.height());
+  }
+  const uint32_t t0 = millis();
+  epd.firstPage();
+  do {
+    draw();
+  } while (epd.nextPage());
+  epd.powerOff();
+  wasOverhead = overhead;
+  partialSinceFull = full ? 0 : partialSinceFull + 1;
+  Serial.printf("[epd] %s refresh in %lu ms\n", full ? "full" : "partial", static_cast<unsigned long>(millis() - t0));
+}
+
 }  // namespace
 
 void begin() {
@@ -402,23 +462,11 @@ void begin() {
 }
 
 void render(const fd::ScreenModel& m, bool mapView) {
-  static bool wasOverhead = false;
-  const bool overhead = m.kind == fd::ScreenModel::Kind::Overhead;
-  const bool full = overhead != wasOverhead || partialSinceFull >= kFullRefreshEvery;
-  if (full) {
-    epd.setFullWindow();
-  } else {
-    epd.setPartialWindow(0, 0, epd.width(), epd.height());
-  }
-  const uint32_t t0 = millis();
-  epd.firstPage();
-  do {
-    drawModel(m, mapView);
-  } while (epd.nextPage());
-  epd.powerOff();
-  wasOverhead = overhead;
-  partialSinceFull = full ? 0 : partialSinceFull + 1;
-  Serial.printf("[epd] %s refresh in %lu ms\n", full ? "full" : "partial", static_cast<unsigned long>(millis() - t0));
+  refresh(m.kind == fd::ScreenModel::Kind::Overhead, [&] { drawModel(m, mapView); });
+}
+
+void renderDailyStats(const fd::DailySummary& stats) {
+  refresh(false, [&] { drawDailyStats(stats); });
 }
 
 }  // namespace display

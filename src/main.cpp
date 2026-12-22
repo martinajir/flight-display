@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <atomic>
 #include <iterator>
+#include <new>
 #include <string>
 
 #include "config.h"
 #include "display.h"
 #include "fd_adsb_parser.h"
+#include "fd_daily_stats.h"
 #include "fd_geo.h"
 #include "fd_overhead.h"
 #include "fd_route.h"
@@ -43,6 +45,7 @@ unsigned timesCount = 0;
 // adsbdb: at most one lookup per 2 s, backoff from 2 min (or Retry-After) on failures.
 fd::SourceGate routeGate(2000, 120000, 1800000);
 fd::AppStatus status;
+fd::DailyStats* daily = nullptr;  // allocated in PSRAM by setup()
 fd::TrailStore trails;  // built from each successful poll; no extra requests
 fd::OverheadAlert overhead(OVERHEAD_DISTANCE_KM, OVERHEAD_ALTITUDE_FT, OVERHEAD_MIN_DISPLAY_S * 1000UL,
                            OVERHEAD_COOLDOWN_S * 1000UL);
@@ -64,8 +67,18 @@ constexpr uint32_t kDebounceMs = 40;
 std::atomic<int> pendingSteps{0};
 std::atomic<unsigned> pendingClicks{0};
 std::atomic<bool> pendingMenu{false};
-std::atomic<bool> pendingExit{false};
-bool mapView = false;
+std::atomic<unsigned> pendingExit{0};
+enum class View { Overview, Map, Stats };
+View view = View::Overview;
+
+const char* viewName() {
+  switch (view) {
+    case View::Overview: return "overview";
+    case View::Map: return "map";
+    case View::Stats: return "stats";
+  }
+  return "unknown";
+}
 
 struct Contact {
   uint8_t pin;
@@ -96,7 +109,7 @@ void IRAM_ATTR onMenuEdge() {
   if (onContactEdge(menu)) pendingMenu = true;
 }
 void IRAM_ATTR onExitEdge() {
-  if (onContactEdge(exitBtn)) pendingExit = true;
+  if (onContactEdge(exitBtn)) ++pendingExit;
 }
 
 const char* highlightLabel() {
@@ -108,17 +121,17 @@ bool applyInput() {
   const int steps = pendingSteps.exchange(0);
   const unsigned clicks = pendingClicks.exchange(0);
   const bool nearest = pendingMenu.exchange(false);
-  const bool back = pendingExit.exchange(false);
-  const bool hasInput = steps != 0 || clicks != 0 || nearest || back;
+  const unsigned exits = pendingExit.exchange(0);
+  const bool hasInput = steps != 0 || clicks != 0 || nearest || exits != 0;
   if (hasInput && overhead.aircraft()) {
     const int highlight = overhead.dismiss(status.snapshot, nowMs());
     // A user selection stays until its plane leaves; only the automatic highlight follows the alert.
     if (highlight >= 0 && !status.userSelected) status.highlighted = highlight;
     Serial.printf("[ui] overhead dismissed -> %s view (highlight: %s)\n",
-                  mapView ? "map" : "overview", highlightLabel());
+                  viewName(), highlightLabel());
     return true;
   }
-  if (steps != 0 && status.snapshot.count > 0) {
+  if (steps != 0 && status.snapshot.count > 0 && view != View::Stats) {
     fd::stepHighlight(status, steps);
     Serial.printf("[ui] knob %s -> highlight %s (%d/%d)\n", steps < 0 ? "up" : "down", highlightLabel(),
                   status.highlighted + 1, status.snapshot.count);
@@ -126,16 +139,15 @@ bool applyInput() {
   if (nearest) {  // stays in the current view; counts as a user selection
     status.highlighted = 0;
     status.userSelected = status.snapshot.count > 0;
-    Serial.printf("[ui] menu -> nearest: %s (%s view)\n", highlightLabel(), mapView ? "map" : "overview");
+    Serial.printf("[ui] menu -> nearest: %s (%s view)\n", highlightLabel(), viewName());
   }
-  if (clicks % 2 != 0) {
-    mapView = !mapView;
-    Serial.printf("[ui] knob click -> %s view (highlight: %s)\n", mapView ? "map" : "overview",
-                  highlightLabel());
+  if (clicks % 2 != 0 || (clicks != 0 && view == View::Stats)) {  // the knob never opens stats
+    view = view == View::Overview ? View::Map : View::Overview;
+    Serial.printf("[ui] knob click -> %s view (highlight: %s)\n", viewName(), highlightLabel());
   }
-  if (back) {  // EXIT, the bottom button, toggles views like the knob click
-    mapView = !mapView;
-    Serial.printf("[ui] exit -> %s view (highlight: %s)\n", mapView ? "map" : "overview", highlightLabel());
+  if (exits != 0) {  // EXIT cycles overview -> map -> stats
+    view = static_cast<View>((static_cast<unsigned>(view) + exits) % 3);
+    Serial.printf("[ui] exit -> %s view (highlight: %s)\n", viewName(), highlightLabel());
   }
   return hasInput;
 }
@@ -147,7 +159,10 @@ bool fetchAircraft(fd::DataSource src) {
   const bool isFi = src == fd::DataSource::AdsbFi;
   const net::HttpResult res =
       net::httpsGet(isFi ? adsbFiUrl : adsbLolUrl, isFi ? nullptr : ADSBLOL_API_KEY);
-  if (res.status == 200) stats = fd::parseAdsbResponse(res.body, filterOpts, list);
+  if (res.status == 200) {
+    daily->setDate(net::localDate());
+    stats = fd::parseAdsbResponse(res.body, filterOpts, list, daily);
+  }
 
   fd::FetchOutcome outcome = fd::classifyHttpStatus(res.status);
   if (outcome == fd::FetchOutcome::Success && !stats.valid) {
@@ -249,7 +264,7 @@ void updateListedRoutes() {
 
 bool clearExpiredOverhead(uint64_t now) {
   if (!overhead.expire(now, status.staleAfterMs)) return false;
-  Serial.printf("[alert] overhead cleared -> %s view (no longer confirmed)\n", mapView ? "map" : "overview");
+  Serial.printf("[alert] overhead cleared -> %s view (no longer confirmed)\n", viewName());
   return true;
 }
 
@@ -300,6 +315,16 @@ void updateFlightTimes() {
                 times.arr[0] ? times.arr : "--", timesCount, kTimesBudget);
 }
 
+// Adds airline names, origins and destinations from cached adsbdb routes (no extra requests)
+// to today's stats; each aircraft's airports are counted once.
+void recordDailyRoutes() {
+  const uint64_t now = nowMs();
+  for (int i = 0; i < status.snapshot.count; ++i) {
+    const fd::Aircraft& ac = status.snapshot.items[i];
+    if (const fd::RouteInfo* route = routeCache.find(ac.callsign, now)) daily->observeRoute(ac, *route);
+  }
+}
+
 fd::ScreenModel currentModel(uint64_t now) {
   if (const fd::Aircraft* ac = overhead.aircraft()) {
     return fd::buildOverheadModel(*ac, routeCache.find(ac->callsign, now), overheadSource, overheadTime);
@@ -320,9 +345,20 @@ fd::ScreenModel currentModel(uint64_t now) {
 void maybeRedraw() {
   const uint64_t now = nowMs();
   clearExpiredOverhead(now);
+  daily->setDate(net::localDate());
+  const bool due = lastDrawMs == 0 || now - lastDrawMs >= kMinRedrawMs;
+  if (view == View::Stats && !overhead.aircraft()) {
+    std::string key = "stats:" + std::to_string(daily->revision());
+    if (!due && key == lastDrawnKey) return;
+    display::renderDailyStats(daily->summary());
+    lastDrawnKey = std::move(key);
+    lastDrawMs = now;
+    return;
+  }
   const fd::ScreenModel model = currentModel(now);
+  const bool mapView = view == View::Map;
   std::string key = model.contentKey(mapView);
-  if (key == lastDrawnKey && lastDrawMs != 0 && now - lastDrawMs < kMinRedrawMs) return;
+  if (!due && key == lastDrawnKey) return;
   display::render(model, mapView);
   lastDrawnKey = std::move(key);
   lastDrawMs = now;
@@ -356,6 +392,10 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(BTN_MENU), onMenuEdge, CHANGE);
   attachInterrupt(digitalPinToInterrupt(BTN_EXIT), onExitEdge, CHANGE);
 
+  void* dailyMem = ps_malloc(sizeof(fd::DailyStats));
+  if (!dailyMem) Serial.println("[boot] PSRAM allocation failed; daily stats use internal RAM");
+  daily = dailyMem ? new (dailyMem) fd::DailyStats : new fd::DailyStats;
+
   display::begin();
   beginTimes();
   maybeRedraw();
@@ -379,6 +419,7 @@ void loop() {
         if (applyInput()) maybeRedraw();
       }
       updateListedRoutes();
+      recordDailyRoutes();
       updateFlightTimes();
     }
   }
