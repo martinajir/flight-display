@@ -3,12 +3,17 @@
 #include <GxEPD2_BW.h>
 #include <SPI.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <U8g2_for_Adafruit_GFX.h>
 
 #include "config.h"
 #include "fd_radar.h"
 #include "pins.h"
+
+#if SHOW_BASEMAP
+#include "basemap_data.h"
+#endif
 
 namespace display {
 
@@ -29,12 +34,12 @@ constexpr int kSplitX = 484;       // hero | list divider
 constexpr int kBannerTop = 214;
 constexpr int kFooterLine = 244;
 
-// Radar map: full-height north-up circle on the left, compact hero panel on the right
-// (the banner and footer only span the panel).
-constexpr int kRadarCx = 136;
-constexpr int kRadarCy = 136;
+// Radar map: full-height north-up circle centred in a wide map area on the left, compact
+// hero panel on the right (the banner and footer only span the panel).
+constexpr int kMapPanelX = 500;
+constexpr int kRadarCx = kMapPanelX / 2;
+constexpr int kRadarCy = kH / 2;
 constexpr int kRadarR = 130;
-constexpr int kMapPanelX = 280;
 
 int textWidth(const std::string& s) { return u8g2.getUTF8Width(s.c_str()); }
 
@@ -96,14 +101,14 @@ void drawPlane(int cx, int cy, int size, int trackDeg) {
 struct HeroStyle {
   const uint8_t *ident, *airline, *code, *city, *aircraft, *value;
   int identY, routeY, arrowDy, aircraftY, labelY, valueY, icon, cityW;
-  int colDx[4];
+  int colDx[4], rowDy[4];  // stat positions: one row on the overview, a 2x2 grid by the radar
 };
 constexpr HeroStyle kOverviewHero{u8g2_font_helvB24_tf, u8g2_font_helvR14_tf, u8g2_font_helvB18_tf,
                                   u8g2_font_helvR12_tf, u8g2_font_helvR14_tf, u8g2_font_helvB18_tf,
-                                  48, 92, 7, 128, 168, 198, 13, 110, {0, 128, 226, 338}};
+                                  48, 92, 7, 128, 168, 198, 13, 110, {0, 128, 226, 338}, {0, 0, 0, 0}};
 constexpr HeroStyle kMapHero{u8g2_font_helvB18_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
                              u8g2_font_helvR10_tf, u8g2_font_helvR12_tf, u8g2_font_helvB14_tf,
-                             40, 80, 5, 112, 150, 174, 10, 130, {0, 120, 210, 310}};
+                             36, 72, 5, 102, 130, 150, 10, 58, {0, 134, 0, 134}, {0, 0, 40, 40}};
 
 // Hero details between x = left and right.
 void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right) {
@@ -127,8 +132,9 @@ void drawHero(const fd::ScreenModel& m, const HeroStyle& s, int left, int right)
   const std::string* values[4] = {&m.heroAlt, &m.heroSpeed, &m.heroDist, &m.heroDir};
   for (int i = 0; i < 4; ++i) {
     const int cx = left + s.colDx[i];
-    text(cx, s.labelY, kLabels[i], u8g2_font_helvR08_tf);
-    text(cx, s.valueY, *values[i], s.value, (i < 3 ? left + s.colDx[i + 1] - 6 : right) - cx);
+    const bool lastInRow = i == 3 || s.rowDy[i + 1] != s.rowDy[i];
+    text(cx, s.labelY + s.rowDy[i], kLabels[i], u8g2_font_helvR08_tf);
+    text(cx, s.valueY + s.rowDy[i], *values[i], s.value, (lastInRow ? right : left + s.colDx[i + 1] - 6) - cx);
   }
 }
 
@@ -176,16 +182,89 @@ void drawBannerAndFooter(const fd::ScreenModel& m, int left) {
     u8g2.setBackgroundColor(GxEPD_WHITE);
   }
   epd.drawFastHLine(left, kFooterLine, kW - left, GxEPD_BLACK);
-  u8g2.setFont(u8g2_font_helvR10_tf);
+  // The panel beside the radar is narrow, so its footer uses a smaller font.
+  const uint8_t* font = left > 0 ? u8g2_font_helvR08_tf : u8g2_font_helvR10_tf;
+  u8g2.setFont(font);
   const int updatedW = m.updated.empty() ? 0 : textWidth(m.updated) + 20;
-  text(left + 8, kH - 9, m.credit, u8g2_font_helvR10_tf, kW - left - 16 - updatedW);
-  if (!m.updated.empty()) textRight(kW - 8, kH - 9, m.updated, u8g2_font_helvR10_tf);
+  text(left + 8, kH - 9, m.credit, font, kW - left - 16 - updatedW);
+  if (!m.updated.empty()) textRight(kW - 8, kH - 9, m.updated, font);
 }
 
 fd::Offset radarPoint(float distanceKm, float bearingDeg, double radiusKm) {
   const fd::Offset o = fd::radarOffset(distanceKm, bearingDeg, radiusKm, kRadarR);
   return {kRadarCx + o.dx, kRadarCy + o.dy};
 }
+
+#if SHOW_BASEMAP
+static_assert(basemap::kRadiusPx == kRadarR && basemap::kHalfWidthPx == kRadarCx &&
+                  basemap::kHalfHeightPx == kRadarCy,
+              "scripts/basemap.py RADIUS_PX, HALF_W and HALF_H must match the radar layout");
+// The generated map is only valid for the location and radius it was built for.
+constexpr bool kBasemapMatches = basemap::kHomeLat == HOME_LAT && basemap::kHomeLon == HOME_LON &&
+                                 basemap::kRadiusKm == RADIUS_KM;
+
+// Map pixels are relative to home; the map area spans the screen left of the panel.
+bool inMap(int x, int y) {
+  return x >= -kRadarCx && x < kMapPanelX - 2 - kRadarCx && y >= -kRadarCy && y < kH - kRadarCy;
+}
+
+double mapCoord(int16_t v) { return static_cast<double>(v) / basemap::kSubpixels; }
+
+// Water solid, motorways dotted.
+bool drawMapLine(const basemap::Line& line) {
+  const int spacing = line.kind == basemap::kWater ? 1 : 3;
+  bool drawn = false;
+  int phase = 0;
+  for (size_t i = line.start + 1; i < static_cast<size_t>(line.start) + line.count; ++i) {
+    const basemap::Point& p = basemap::kPoints[i - 1];
+    const basemap::Point& q = basemap::kPoints[i];
+    const double ax = mapCoord(p.x), ay = mapCoord(p.y);
+    const double dx = mapCoord(q.x) - ax, dy = mapCoord(q.y) - ay;
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::abs(dx), std::abs(dy)))));
+    for (int step = 0; step <= steps; ++step) {
+      if ((phase + step) % spacing != 0) continue;
+      const int x = std::lround(ax + dx * step / steps);
+      const int y = std::lround(ay + dy * step / steps);
+      if (!inMap(x, y)) continue;
+      epd.drawPixel(kRadarCx + x, kRadarCy + y, GxEPD_BLACK);
+      drawn = true;
+    }
+    phase = (phase + steps) % spacing;
+  }
+  return drawn;
+}
+
+bool drawBasemap() {
+  if (!kBasemapMatches) return false;
+  bool drawn = false;
+  for (size_t i = 0; i < basemap::kLineCount; ++i) {
+    if (drawMapLine(basemap::kLines[i])) drawn = true;
+  }
+
+  u8g2.setFont(u8g2_font_helvR08_tf);
+  for (size_t i = 0; i < basemap::kAirportCount; ++i) {
+    const basemap::Airport& airport = basemap::kAirports[i];
+    const int x = std::lround(mapCoord(airport.at.x)), y = std::lround(mapCoord(airport.at.y));
+    for (int dy = -2; dy <= 2; ++dy) {
+      const int dx = 2 - std::abs(dy);
+      if (inMap(x - dx, y + dy)) epd.drawPixel(kRadarCx + x - dx, kRadarCy + y + dy, GxEPD_BLACK);
+      if (dx != 0 && inMap(x + dx, y + dy)) epd.drawPixel(kRadarCx + x + dx, kRadarCy + y + dy, GxEPD_BLACK);
+    }
+    drawn = true;
+
+    const int w = u8g2.getUTF8Width(airport.code);
+    const int top = y + 3 - u8g2.getFontAscent();
+    const int bottom = y + 3 - u8g2.getFontDescent();
+    for (int left : {x + 5, x - 5 - w}) {
+      if (!inMap(left, top) || !inMap(left + w, bottom)) continue;
+      u8g2.setCursor(kRadarCx + left, kRadarCy + y + 3);
+      u8g2.print(airport.code);
+      break;
+    }
+  }
+  return drawn;
+}
+#endif
 
 // The hero's recent positions: a dot per fix, joined by a dotted line.
 void drawTrail(const fd::ScreenModel& m) {
@@ -262,6 +341,11 @@ void drawModel(const fd::ScreenModel& m, bool mapView) {
   epd.fillScreen(GxEPD_WHITE);
   const bool flights = m.kind == fd::ScreenModel::Kind::Flights;
   if (mapView) {
+#if SHOW_BASEMAP
+    if (drawBasemap()) {
+      text(kMapPanelX + 14, kBannerTop - 6, "\xc2\xa9 OpenStreetMap contributors", u8g2_font_helvR08_tf);
+    }
+#endif
     drawRadar(m);
     epd.drawFastVLine(kMapPanelX, 8, kH - 16, GxEPD_BLACK);
     if (flights) {

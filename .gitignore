@@ -2,3 +2,4 @@
 .vscode/
 # Local, private settings (Wi-Fi credentials, home coordinates, API key)
 include/secrets.h
+__pycache__/

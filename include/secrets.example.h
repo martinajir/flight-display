@@ -17,6 +17,7 @@
 
 // ---- Optional overrides of include/config.h defaults ----
 // #define RADIUS_KM 15.0
+// #define SHOW_BASEMAP 0                          // no OpenStreetMap basemap (skips the build-time fetch)
 // #define POLL_INTERVAL_S 30
 // #define TZ_INFO "GMT0BST,M3.5.0/1,M10.5.0"   // POSIX TZ string for your time zone
 // #define DISPLAY_ROTATION 0                     // 0 or 2 (180 degrees) for landscape

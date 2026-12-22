@@ -17,6 +17,10 @@
 #define RADIUS_KM 15.0  // exact radius enforced locally (API query rounds up to whole NM)
 #endif
 
+#ifndef SHOW_BASEMAP
+#define SHOW_BASEMAP 1  // OpenStreetMap basemap generated at build time (scripts/basemap.py)
+#endif
+
 #ifndef POLL_INTERVAL_S
 #define POLL_INTERVAL_S 30  // adsb.fi allows 1 req/s; minimum enforced is 5 s
 #endif
