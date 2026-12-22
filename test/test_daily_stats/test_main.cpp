@@ -16,10 +16,11 @@ fd::Aircraft sample(unsigned id, const char* callsign = "", const char* type = "
   return ac;
 }
 
-fd::RouteInfo route(const char* airline, const char* dest) {
+fd::RouteInfo route(const char* airline, const char* dest, const char* origin = "") {
   fd::RouteInfo info;
   std::strcpy(info.airline, airline);
   std::strcpy(info.destIata, dest);
+  std::strcpy(info.originIata, origin);
   return info;
 }
 
@@ -44,17 +45,17 @@ void unique_and_ranked_by_first_known_metadata_per_hex() {
   TEST_ASSERT_EQUAL_STRING("E190", day.types[2].code);
 }
 
-void routes_name_airlines_and_count_destinations_once_per_aircraft() {
+void routes_name_airlines_and_count_airports_once_per_aircraft() {
   fd::DailyStats stats;
   stats.setDate(20261221);
   const auto a = sample(1, "BAW1"), b = sample(2, "BAW2"), c = sample(3, "EZY3"), d = sample(4, "RYR4");
   for (const auto& ac : {a, b, c, d}) stats.observe(ac);
-  stats.observeRoute(a, route("British Airways", "NCE"));
-  stats.observeRoute(a, route("British Airways", "NCE"));  // same aircraft again
-  stats.observeRoute(a, route("British Airways", "AMS"));  // destination already counted
-  stats.observeRoute(b, route("British Airways", "NCE"));
-  stats.observeRoute(c, route("", "AMS"));
-  stats.observeRoute(sample(9, "KLM9"), route("KLM", "DUB"));  // never observed
+  stats.observeRoute(a, route("British Airways", "NCE", "LHR"));
+  stats.observeRoute(a, route("British Airways", "NCE", "LHR"));  // same aircraft again
+  stats.observeRoute(a, route("British Airways", "AMS", "LGW"));  // airports already counted
+  stats.observeRoute(b, route("British Airways", "NCE", "LHR"));
+  stats.observeRoute(c, route("", "AMS", "LGW"));
+  stats.observeRoute(sample(9, "KLM9"), route("KLM", "DUB", "AMS"));  // never observed
   const auto day = stats.summary();
   TEST_ASSERT_EQUAL_STRING("BAW", day.airlines[0].code);
   TEST_ASSERT_EQUAL_STRING("British Airways", day.airlines[0].name);
@@ -65,6 +66,11 @@ void routes_name_airlines_and_count_destinations_once_per_aircraft() {
   TEST_ASSERT_EQUAL_STRING("AMS", day.destinations[1].code);
   TEST_ASSERT_EQUAL_UINT16(1, day.destinations[1].count);
   TEST_ASSERT_EQUAL_UINT16(0, day.destinations[2].count);
+  TEST_ASSERT_EQUAL_STRING("LHR", day.origins[0].code);
+  TEST_ASSERT_EQUAL_UINT16(2, day.origins[0].count);
+  TEST_ASSERT_EQUAL_STRING("LGW", day.origins[1].code);
+  TEST_ASSERT_EQUAL_UINT16(1, day.origins[1].count);
+  TEST_ASSERT_EQUAL_UINT16(0, day.origins[2].count);
 }
 
 void local_date_resets_all_counts() {
@@ -75,7 +81,7 @@ void local_date_resets_all_counts() {
 
   stats.setDate(20261231);
   stats.observe(ac);
-  stats.observeRoute(ac, route("Alpha Air", "NCE"));
+  stats.observeRoute(ac, route("Alpha Air", "NCE", "LHR"));
   stats.setDate(20261231);
   TEST_ASSERT_EQUAL_UINT16(1, stats.summary().destinations[0].count);
 
@@ -85,6 +91,7 @@ void local_date_resets_all_counts() {
   TEST_ASSERT_EQUAL_UINT16(0, after.unique);
   TEST_ASSERT_EQUAL_UINT16(0, after.airlines[0].count);
   TEST_ASSERT_EQUAL_UINT16(0, after.types[0].count);
+  TEST_ASSERT_EQUAL_UINT16(0, after.origins[0].count);
   TEST_ASSERT_EQUAL_UINT16(0, after.destinations[0].count);
   stats.observe(ac);
   TEST_ASSERT_EQUAL_UINT16(1, stats.summary().unique);
@@ -135,7 +142,7 @@ void tearDown() {}
 int main() {
   UNITY_BEGIN();
   RUN_TEST(unique_and_ranked_by_first_known_metadata_per_hex);
-  RUN_TEST(routes_name_airlines_and_count_destinations_once_per_aircraft);
+  RUN_TEST(routes_name_airlines_and_count_airports_once_per_aircraft);
   RUN_TEST(local_date_resets_all_counts);
   RUN_TEST(bounded_storage_keeps_known_ids);
   RUN_TEST(parser_counts_all_accepted_aircraft_not_just_displayed_rows);

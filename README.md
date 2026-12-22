@@ -124,16 +124,17 @@ redraw. Refreshes are partial except for the periodic full refresh and overhead 
 ### Daily stats
 
 Shows the number of unique airborne aircraft seen within the configured radius, by hex ID,
-and the top three airlines, ICAO aircraft types and destination airports, each ranked by
-unique aircraft. Airlines are counted by callsign prefix and shown by their adsbdb name
-(e.g. `British Airways`) once a route is known, otherwise by the prefix. Destinations are
-IATA codes (ICAO if there is none) from adsbdb routes, so only aircraft whose route was
-looked up for the list, highlight or overhead card are counted.
+in the header, and the top three airlines, ICAO aircraft types, origin airports and
+destination airports, each ranked by unique aircraft. Airlines are counted by callsign
+prefix and shown by their adsbdb name (e.g. `British Airways`) once a route is known,
+otherwise by the prefix. Origins and destinations are IATA codes (ICAO if there is none)
+from adsbdb routes, so only aircraft whose route was looked up for the list, highlight or
+overhead card are counted.
 
 Stats are collected from the same ADS-B polls and cached adsbdb routes on all screens and
 make no extra requests. Counting starts once the clock is set and resets at local midnight
 using `TZ_INFO`, or on reboot. The tables live in PSRAM and are capped at 2,048 distinct hex
-IDs, 64 airlines, 128 types and 128 destinations. If a table fills and an entry cannot be
+IDs, 64 airlines, 128 types, 128 origins and 128 destinations. If a table fills and an entry cannot be
 counted, the screen marks the rankings as limited and, if the hex table overflowed, shows `2048+`.
 
 ### Overhead alert

@@ -53,6 +53,7 @@ void DailyStats::setDate(int localDate) {
   std::fill(std::begin(seen_), std::end(seen_), Seen{});
   std::fill(std::begin(airlines_), std::end(airlines_), DailyRank{});
   std::fill(std::begin(types_), std::end(types_), DailyRank{});
+  std::fill(std::begin(origins_), std::end(origins_), DailyRank{});
   std::fill(std::begin(destinations_), std::end(destinations_), DailyRank{});
   day_ = DailySummary{};
   day_.date = localDate;
@@ -108,6 +109,11 @@ void DailyStats::observeRoute(const Aircraft& ac, const RouteInfo& route) {
       ++revision_;
     }
   }
+  if (!seen->originCounted && route.originIata[0]) {
+    seen->originCounted = true;
+    if (DailyRank* entry = entryFor(origins_, route.originIata)) ++entry->count; else day_.ranksLimited = true;
+    ++revision_;
+  }
   if (!seen->destCounted && route.destIata[0]) {
     seen->destCounted = true;
     if (DailyRank* entry = entryFor(destinations_, route.destIata)) ++entry->count; else day_.ranksLimited = true;
@@ -119,6 +125,7 @@ DailySummary DailyStats::summary() const {
   DailySummary result = day_;
   rank(airlines_, result.airlines);
   rank(types_, result.types);
+  rank(origins_, result.origins);
   rank(destinations_, result.destinations);
   return result;
 }

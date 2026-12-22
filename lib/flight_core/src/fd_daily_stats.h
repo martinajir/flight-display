@@ -8,7 +8,7 @@ namespace fd {
 constexpr int kDailyRankSize = 3;
 
 struct DailyRank {
-  char code[8] = "";   // airline ICAO prefix, aircraft type or destination airport
+  char code[8] = "";   // airline ICAO prefix, aircraft type or airport
   char name[24] = "";  // airline name from adsbdb, if known (truncated)
   uint16_t count = 0;
 };
@@ -20,6 +20,7 @@ struct DailySummary {
   bool ranksLimited = false;
   DailyRank airlines[kDailyRankSize];
   DailyRank types[kDailyRankSize];
+  DailyRank origins[kDailyRankSize];
   DailyRank destinations[kDailyRankSize];
 };
 
@@ -30,7 +31,7 @@ class DailyStats {
 
   void setDate(int localDate);
   void observe(const Aircraft& ac);
-  // Adds the airline name and destination once a route is known for an observed aircraft.
+  // Adds the airline name, origin and destination once a route is known for an observed aircraft.
   void observeRoute(const Aircraft& ac, const RouteInfo& route);
   DailySummary summary() const;
   uint32_t revision() const { return revision_; }
@@ -40,6 +41,7 @@ class DailyStats {
     char hex[8] = "";
     bool airlineCounted = false;
     bool typeCounted = false;
+    bool originCounted = false;
     bool destCounted = false;
   };
 
@@ -48,6 +50,7 @@ class DailyStats {
   Seen seen_[kMaxUnique];
   DailyRank airlines_[64];
   DailyRank types_[128];
+  DailyRank origins_[128];
   DailyRank destinations_[128];
   DailySummary day_;
   uint32_t revision_ = 0;

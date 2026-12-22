@@ -315,8 +315,8 @@ void updateFlightTimes() {
                 times.arr[0] ? times.arr : "--", timesCount, kTimesBudget);
 }
 
-// Adds airline names and destinations from cached adsbdb routes (no extra requests) to
-// today's stats; each aircraft's destination is counted once.
+// Adds airline names, origins and destinations from cached adsbdb routes (no extra requests)
+// to today's stats; each aircraft's airports are counted once.
 void recordDailyRoutes() {
   const uint64_t now = nowMs();
   for (int i = 0; i < status.snapshot.count; ++i) {
