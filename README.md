@@ -322,3 +322,9 @@ scripts/basemap.py         build-time OpenStreetMap basemap generator (+ test_ba
 lib/flight_core/           portable logic (unit tested)
 test/test_core/            native unit tests
 ```
+
+## License
+
+The code is released under the [MIT License](LICENSE). The data sources keep their own
+terms, described in [Data sources and credits](#data-sources-and-credits) and the radar map
+section: adsb.fi, adsb.lol (ODbL), adsbdb, AirLabs and OpenStreetMap (ODbL).
