@@ -10,9 +10,9 @@ Turn the knob to move through the list, and click it to switch between the list 
 radar map. Press **EXIT** to cycle through the overview, radar map and daily stats. The
 top **MENU** button selects the nearest aircraft without changing screens.
 
-![Flight list screen photo](flight-list-crop.jpg)
-![Flight map screen photo](flight-map-crop.jpg)
-![Daily stats screen photo](daily-stat-crop.jpg)
+![Flight list screen photo](photos/flight-list-crop.jpg)
+![Flight map screen photo](photos/flight-map-crop.jpg)
+![Daily stats screen photo](photos/daily-stat-crop.jpg)
 
 ## Hardware
 
